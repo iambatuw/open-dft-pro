@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace OpenDFT
+{
+    public static class OutputParsers
+    {
+        public static List<AdbDevice> ParseAdbDevices(string output)
+        {
+            var list = new List<AdbDevice>();
+            if (string.IsNullOrWhiteSpace(output)) return list;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (string.IsNullOrEmpty(line) || line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase) || line.StartsWith("*"))
+                    continue;
+
+                var parts = Regex.Split(line, @"\s+");
+                if (parts.Length < 2) continue;
+
+                var dev = new AdbDevice
+                {
+                    Serial = parts[0],
+                    State = parts[1]
+                };
+
+                for (int i = 2; i < parts.Length; i++)
+                {
+                    int idx = parts[i].IndexOf(':');
+                    if (idx <= 0) continue;
+                    string key = parts[i].Substring(0, idx);
+                    string val = parts[i].Substring(idx + 1);
+                    if (key == "product") dev.Product = val;
+                    else if (key == "model") dev.Model = val;
+                    else if (key == "device") dev.Device = val;
+                    else if (key == "transport_id") dev.TransportId = val;
+                }
+
+                list.Add(dev);
+            }
+            return list;
+        }
+
+        public static List<FastbootDevice> ParseFastbootDevices(string output)
+        {
+            var list = new List<FastbootDevice>();
+            if (string.IsNullOrWhiteSpace(output)) return list;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+                var parts = Regex.Split(line, @"\s+");
+                if (parts.Length >= 1)
+                {
+                    list.Add(new FastbootDevice
+                    {
+                        Serial = parts[0],
+                        Mode = parts.Length >= 2 ? parts[1] : "fastboot"
+                    });
+                }
+            }
+            return list;
+        }
+
+        public static string DetectChipHint(string name, string pnpId)
+        {
+            string hay = ((name ?? "") + " " + (pnpId ?? "")).ToUpperInvariant();
+            if (hay.Contains("VID_2717")) return "Xiaomi USB";
+            if (hay.Contains("VID_0E8D") || hay.Contains("MEDIATEK") || hay.Contains("PRELOADER") || hay.Contains("MTK")) return "MediaTek";
+            if (hay.Contains("VID_05C6") || hay.Contains("QUALCOMM") || hay.Contains("9008") || hay.Contains("HS-USB")) return "Qualcomm";
+            if (hay.Contains("VID_04E8") || hay.Contains("SAMSUNG")) return "Samsung";
+            if (hay.Contains("VID_1782") || hay.Contains("SPREADTRUM") || hay.Contains("UNISOC")) return "Unisoc / SPD";
+            if (hay.Contains("VID_18D1") || hay.Contains("ANDROID") || hay.Contains("ADB")) return "Android / ADB";
+            return "USB / Seri";
+        }
+
+        public static Dictionary<string, string> ParseGetprop(string output)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(output)) return map;
+
+            var regex = new Regex(@"^\[([^\]]+)\]:\s*\[(.*)\]$");
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                var m = regex.Match(raw.Trim());
+                if (m.Success)
+                {
+                    map[m.Groups[1].Value] = m.Groups[2].Value;
+                }
+            }
+            return map;
+        }
+
+        public static void ParseDumpsysBattery(string output, out string level, out string status, out string temp)
+        {
+            level = "-";
+            status = "-";
+            temp = "-";
+            if (string.IsNullOrWhiteSpace(output)) return;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("level:", StringComparison.OrdinalIgnoreCase))
+                    level = line.Substring(6).Trim() + "%";
+                else if (line.StartsWith("status:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = line.Substring(7).Trim();
+                    if (code == "2") status = "Şarj Oluyor";
+                    else if (code == "3") status = "Deşarj";
+                    else if (code == "5") status = "Dolu";
+                    else status = code;
+                }
+                else if (line.StartsWith("temperature:", StringComparison.OrdinalIgnoreCase))
+                {
+                    int tenths;
+                    if (int.TryParse(line.Substring(12).Trim(), out tenths))
+                        temp = (tenths / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + " °C";
+                }
+            }
+        }
+
+        public static FastbootInfo ParseFastbootGetvarAll(string serial, string output)
+        {
+            var info = new FastbootInfo { Serial = serial };
+            if (string.IsNullOrWhiteSpace(output)) return info;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("(bootloader)", StringComparison.OrdinalIgnoreCase))
+                    line = line.Substring(12).Trim();
+
+                int idx = line.IndexOf(':');
+                if (idx <= 0) continue;
+
+                string key = line.Substring(0, idx).Trim();
+                string val = line.Substring(idx + 1).Trim();
+                info.RawVars[key] = val;
+            }
+
+            string v;
+            if (info.RawVars.TryGetValue("product", out v)) info.Product = v;
+            if (info.RawVars.TryGetValue("variant", out v)) info.Variant = v;
+            if (info.RawVars.TryGetValue("unlocked", out v)) info.BootloaderUnlocked = v;
+            if (info.RawVars.TryGetValue("secure", out v)) info.Secure = v;
+            if (info.RawVars.TryGetValue("current-slot", out v)) info.CurrentSlot = v;
+            if (info.RawVars.TryGetValue("slot-count", out v)) info.SlotCount = v;
+            if (info.RawVars.TryGetValue("anti", out v)) info.AntiVersion = v;
+            return info;
+        }
+
+        public static List<PartitionInfo> ParseDfPartitions(string output)
+        {
+            var list = new List<PartitionInfo>();
+            if (string.IsNullOrWhiteSpace(output)) return list;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("Filesystem", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = Regex.Split(line, @"\s+");
+                if (parts.Length < 6) continue;
+                list.Add(new PartitionInfo
+                {
+                    Filesystem = parts[0],
+                    Size = parts[1],
+                    Used = parts[2],
+                    Available = parts[3],
+                    UsePercent = parts[4],
+                    MountedOn = parts[5]
+                });
+            }
+            return list;
+        }
+
+        public static List<PackageInfo> ParsePackageList(string output, bool isSystem, bool isDisabled)
+        {
+            var list = new List<PackageInfo>();
+            if (string.IsNullOrWhiteSpace(output)) return list;
+
+            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("package:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string pkg = line.Substring(8).Trim();
+                    if (!string.IsNullOrEmpty(pkg))
+                    {
+                        list.Add(new PackageInfo
+                        {
+                            PackageName = pkg,
+                            IsSystem = isSystem,
+                            IsDisabled = isDisabled
+                        });
+                    }
+                }
+            }
+            return list;
+        }
+    }
+}

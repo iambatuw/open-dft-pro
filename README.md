@@ -1,43 +1,38 @@
 # OpenDFT
 
-**OpenDFT**, Android cihazlar için sıfırdan geliştirilmiş, **%100 açık kaynaklı, virüssüz ve güvenlik korumalı** bir servis, teşhis ve ADB/Fastboot yönetim aracıdır.
+**OpenDFT**, Android cihazlar için geliştirilmiş, tamamen **açık kaynaklı, virüssüz ve güvenli** bir **Native C# WPF** masaüstü servis ve tanılama aracıdır.
 
-> **Yasal Uyarı:** IMEI değiştirme, klonlama veya şebeke kimliği manipülasyonu Türkiye Cumhuriyeti (5809 sayılı Elektronik Haberleşme Kanunu) ve pek çok ülkede yasaktır. OpenDFT içerisinde IMEI yazma/değiştirme özelliği **bulunmaz**; yalnızca cihazın mevcut Baseband/Modem sağlığını okuma ve güvenli servis işlemleri sunulur.
+> **Neden Native C# WPF?**
+> Electron/TypeScript sürümü yerine sıfır harici bağımlılıklı **Native Windows C# WPF** mimarisine geçildi. Uygulama tek bir **~98 KB** boyutunda `OpenDFT.exe` dosyası olarak anında açılır, siyah/boş ekran sorunu yaşatmaz ve Windows WMI (`Win32_PnPEntity`) üzerinden USB/COM portlarını doğrudan tarar.
 
 ---
 
 ## Öne Çıkan Özellikler
 
-- **Güvenli Varsayılanlar (Safe Dry-Run Mode):** Uygulama açılışta `DRY-RUN: ON` modunda başlar; cihazınıza dokunmadan tüm komutları simüle edip doğrulayabilirsiniz.
-- **Safety Guard (Kritik Bölüm Koruması):** `efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem` gibi IMEI/baseband/bootloader bölümlerine yanlışlıkla `erase` veya `flash` atılmasını engeller.
-- **Komut Önizleme ve Onay Penceresi:** Her kritik işlemden önce çalıştırılacak tam `adb` / `fastboot` komutunu ve risk uyarılarını gösterir.
-- **Akıllı USB & Port Tanıma:**
-  - `ADB` ve `Fastboot` cihazlarını otomatik tarar.
-  - Windows PnP COM / USB portlarını (`VID_2717` Xiaomi, `VID_05C6` Qualcomm EDL 9008, `VID_0E8D` MediaTek BROM/Preloader, `VID_04E8` Samsung, `VID_1782` Unisoc) anlık algılar.
-  - Xiaomi telefon MTP modunda (`PID_FF40`) takıldığında USB Hata Ayıklama açılması için rehber uyarısı verir.
-- **Modüller:**
-  - **Xiaomi:** ADB/Fastboot servis, Anti-Rollback ve Fastboot değişken okuma, A/B slot değiştirme, güvenli `.img` flash, Baseband/IMEI sağlık kontrolü.
-  - **Samsung & Android Genel:** Cihaz bilgisi okuma, ekran görüntüsü alma, APK kurma, güvenli yeniden başlatma modları (Normal, Recovery, Bootloader, Download, EDL).
-  - **App Manager:** Sistem/Kullanıcı/Devre Dışı paketleri filtreleme, User 0 için geri alınabilir `Disable` / `Enable` / `Uninstall`.
-  - **Partitions:** Salt-okunur bölüm listesi ve korumalı bölüm kilidi.
+- **DFT Pro Tarzı Koyu Tema Arayüzü**: Sol marka/durum çubuğu, üst modül sekmeleri (`Xiaomi`, `Samsung`, `MediaTek`, `Qualcomm`, `Unisoc`, `Android / ADB`, `App Manager`, `Partitions`, `Ports / USB`), akıllı cihaz çubuğu ve sağda tam boy canlı `OPERATION LOG` + ilerleme çubuğu.
+- **Akıllı Xiaomi USB (`VID_2717`) Algılama**: Telefon MTP modunda bağlı ancak USB Hata Ayıklama (ADB) kapalıysa otomatik uyarı bandı gösterir ve adım adım nasıl açılacağını tarif eder.
+- **Güvenlik Kalkanı (`SafetyGuard`)**:
+  - `efs`, `nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2`, `persist`, `preloader`, `xbl`, `xbl_config`, `abl`, `modem`, `modemst1`, `modemst2`, `fsg`, `fsc`, `boot`, `vbmeta`, `dtbo`, `super` gibi kritik bölümlere `erase` / `flash` işlemlerini **kesin olarak engeller**.
+  - Her yazma/yeniden başlatma işlemi öncesi komut önizleme ve risk seviyesi (`DÜŞÜK`, `ORTA`, `YÜKSEK`, `ENGELLENDİ`) onay penceresi açar.
+  - Sol alttaki `LIVE` / `DRY` anahtarı ile **Güvenli Simülasyon (Dry-Run)** modunda komutları cihaza dokunmadan test edebilirsiniz.
+- **Resmî Araçlar & Sıfır Şüpheli Sürücü**: Yalnızca sisteminizdeki resmî Android SDK `adb.exe` / `fastboot.exe` araçlarını kullanır; güvensiz/imzasız sürücü veya crackli binary içermez.
 
 ---
 
-## Kurulum ve Çalıştırma
+## Yasal Uyarı (IMEI / Baseband)
 
-### Gereksinimler
-- Windows 10 / 11 (x64)
-- Resmi **Android SDK Platform-Tools** (`adb.exe` ve `fastboot.exe` — `PATH` üzerinde veya `%LOCALAPPDATA%\Android\Sdk\platform-tools\` altında otomatik bulunur)
+**5809 Sayılı Elektronik Haberleşme Kanunu** ve ilgili uluslararası mevzuat gereği IMEI değiştirme, klonlama veya yazma işlemleri yasa dışıdır. **OpenDFT** hiçbir şekilde IMEI yazma/değiştirme özelliği içermez; `Baseband / IMEI (Yasal)` sekmesi yalnızca cihazın baseband/modem sağlığını **salt okunur** olarak denetler.
 
-### Geliştirme & Test
-```bash
-npm install
-npm test          # Safety Guard ve Parser birim testleri
-npm run typecheck # TypeScript tip kontrolü
-npm run build     # Üretim derlemesi
-npm run dev       # Geliştirme modunda başlatma
-npm run build:exe # Windows taşınabilir .exe paketleme
+---
+
+## Derleme ve Test (Windows)
+
+Windows üzerinde dahili `.NET Framework 4.x (csc.exe)` ile hiçbir ek SDK kurmadan tek komutta derlenir ve test edilir:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-## Lisans
-[MIT](LICENSE)
+Çıktılar:
+- `release\OpenDFT.exe` (Tek parça bağımsız Windows uygulaması)
+- `tests\OpenDFT.Tests.exe` (`SafetyGuard` ve `OutputParsers` birim testleri)

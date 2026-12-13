@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+
+namespace OpenDFT
+{
+    public enum ActionRiskLevel
+    {
+        Low,
+        Medium,
+        High,
+        Blocked
+    }
+
+    public enum ActionTargetMode
+    {
+        Adb,
+        Fastboot
+    }
+
+    public enum MainTab
+    {
+        Xiaomi,
+        Samsung,
+        MediaTek,
+        Qualcomm,
+        Unisoc,
+        AndroidAdb,
+        AppManager,
+        Partitions,
+        PortsUsb
+    }
+
+    public sealed class ToolsStatus
+    {
+        public bool AdbFound { get; set; }
+        public string AdbPath { get; set; }
+        public string AdbVersion { get; set; }
+        public bool FastbootFound { get; set; }
+        public string FastbootPath { get; set; }
+        public string FastbootVersion { get; set; }
+    }
+
+    public sealed class AdbDevice
+    {
+        public string Serial { get; set; }
+        public string State { get; set; }
+        public string Product { get; set; }
+        public string Model { get; set; }
+        public string Device { get; set; }
+        public string TransportId { get; set; }
+
+        public string DisplayLabel
+        {
+            get
+            {
+                string name = !string.IsNullOrEmpty(Model) ? Model : (!string.IsNullOrEmpty(Device) ? Device : Serial);
+                return string.Format("{0} [{1}] ({2})", name, Serial, State);
+            }
+        }
+    }
+
+    public sealed class FastbootDevice
+    {
+        public string Serial { get; set; }
+        public string Mode { get; set; }
+
+        public string DisplayLabel
+        {
+            get { return string.Format("{0} ({1})", Serial, string.IsNullOrEmpty(Mode) ? "fastboot" : Mode); }
+        }
+    }
+
+    public sealed class ComPortInfo
+    {
+        public string Name { get; set; }
+        public string Description { get; set; }
+        public string Manufacturer { get; set; }
+        public string PnpDeviceId { get; set; }
+        public string ComPort { get; set; }
+        public string ChipHint { get; set; }
+        public bool IsXiaomiMtpWithoutAdb
+        {
+            get
+            {
+                return !string.IsNullOrEmpty(PnpDeviceId) &&
+                       PnpDeviceId.IndexOf("VID_2717", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+        }
+    }
+
+    public sealed class DeviceDetailedInfo
+    {
+        public string Serial { get; set; }
+        public string Manufacturer { get; set; }
+        public string Brand { get; set; }
+        public string Model { get; set; }
+        public string MarketName { get; set; }
+        public string Codename { get; set; }
+        public string AndroidVersion { get; set; }
+        public string SdkVersion { get; set; }
+        public string SecurityPatch { get; set; }
+        public string BuildFingerprint { get; set; }
+        public string Hardware { get; set; }
+        public string Board { get; set; }
+        public string Bootloader { get; set; }
+        public string Baseband { get; set; }
+        public string AbSlot { get; set; }
+        public string Selinux { get; set; }
+        public string BatteryLevel { get; set; }
+        public string BatteryStatus { get; set; }
+        public string BatteryTemp { get; set; }
+        public string RootStatus { get; set; }
+        public string ImeiStatus { get; set; }
+    }
+
+    public sealed class FastbootInfo
+    {
+        public string Serial { get; set; }
+        public string Product { get; set; }
+        public string Variant { get; set; }
+        public string BootloaderUnlocked { get; set; }
+        public string Secure { get; set; }
+        public string CurrentSlot { get; set; }
+        public string SlotCount { get; set; }
+        public string AntiVersion { get; set; }
+        public Dictionary<string, string> RawVars { get; set; }
+
+        public FastbootInfo()
+        {
+            RawVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public sealed class PartitionInfo
+    {
+        public string Filesystem { get; set; }
+        public string Size { get; set; }
+        public string Used { get; set; }
+        public string Available { get; set; }
+        public string UsePercent { get; set; }
+        public string MountedOn { get; set; }
+    }
+
+    public sealed class PackageInfo
+    {
+        public string PackageName { get; set; }
+        public bool IsSystem { get; set; }
+        public bool IsDisabled { get; set; }
+    }
+
+    public sealed class SafeActionRequest
+    {
+        public string ActionId { get; set; }
+        public string Title { get; set; }
+        public ActionTargetMode Mode { get; set; }
+        public string Serial { get; set; }
+        public string PackageName { get; set; }
+        public string Partition { get; set; }
+        public string LocalFilePath { get; set; }
+        public string TargetSlot { get; set; }
+        public bool DryRun { get; set; }
+    }
+
+    public sealed class CommandPreview
+    {
+        public string ActionId { get; set; }
+        public string Title { get; set; }
+        public ActionTargetMode Mode { get; set; }
+        public string Executable { get; set; }
+        public List<string> Args { get; set; }
+        public string DisplayCommand { get; set; }
+        public ActionRiskLevel Risk { get; set; }
+        public string Warning { get; set; }
+        public bool Blocked { get; set; }
+        public string BlockReason { get; set; }
+
+        public CommandPreview()
+        {
+            Args = new List<string>();
+        }
+    }
+
+    public sealed class ActionResult
+    {
+        public bool Success { get; set; }
+        public bool DryRun { get; set; }
+        public int ExitCode { get; set; }
+        public string Stdout { get; set; }
+        public string Stderr { get; set; }
+        public string Error { get; set; }
+    }
+}

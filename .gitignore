@@ -1,9 +1,12 @@
-node_modules/
-dist/
-dist-electron/
-release/
+# Build outputs & binaries
+release/*.exe
+release/*.pdb
+tests/*.exe
+tests/*.pdb
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
 *.log
-.DS_Store
-Thumbs.db
-backups/
-screenshots/
