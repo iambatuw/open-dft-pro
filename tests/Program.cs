@@ -123,6 +123,14 @@ namespace OpenDFT.Tests
                     Serial = "A51FB9C9"
                 });
                 Assert(!diagDial.Blocked && diagDial.DisplayCommand.Contains("717717"), "Allows adb_enable_diag_dialer");
+
+                var samDl = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "adb_reboot_download",
+                    Mode = ActionTargetMode.Adb,
+                    Serial = "A51FB9C9"
+                });
+                Assert(!samDl.Blocked && samDl.DisplayCommand.Contains("reboot download"), "Allows Samsung reboot download");
             }
             finally
             {
@@ -169,6 +177,22 @@ namespace OpenDFT.Tests
 
             var pkgs = OutputParsers.ParsePackageList("package:com.whatsapp\npackage:com.android.chrome\n", false, false);
             Assert(pkgs.Count == 2 && pkgs[0].PackageName == "com.whatsapp", "ParsePackageList parses packages");
+
+            Assert(OutputParsers.DeduplicateBaseband("MPSS.DE.5.0,MPSS.DE.5.0") == "MPSS.DE.5.0", "DeduplicateBaseband collapses identical dual-SIM strings");
+
+            var telLines = OutputParsers.ParseTelephonyRegistry(
+                "  mServiceState={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mOperatorAlphaLong=null}\n" +
+                "  mDataConnectionState=-1\n" +
+                "  mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mCellBandwidths=[20000], mOperatorAlphaLong=Netgsm, getRilVoiceRadioTechnology=14(LTE), getRilDataRadioTechnology=14(LTE), mMcc=286 mMnc=01}\n" +
+                "  mDataConnectionState=0\n");
+            string joinedTel = string.Join("\n", telLines);
+            Assert(joinedTel.Contains("ABSENT / OUT_OF_SERVICE") && joinedTel.Contains("Netgsm [286-01]") && joinedTel.Contains("Voice=LTE"), "ParseTelephonyRegistry parses Netgsm LTE cleanly");
+
+            var rawXml = OutputParsers.ParseQualcommRawprogramXml("<data><program label=\"modem\" filename=\"NON-HLOS.bin\" start_sector=\"100\" num_partition_sectors=\"2048\" /></data>");
+            Assert(rawXml.Count == 1 && rawXml[0].PartitionName == "modem" && rawXml[0].FileName == "NON-HLOS.bin", "ParseQualcommRawprogramXml parses XML");
+
+            var scatter = OutputParsers.ParseMtkScatterFile("- partition_index: SYS0\n  partition_name: preloader\n  file_name: preloader.bin\n  operation_type: BOOTLOADERS\n  partition_size: 0x40000\n");
+            Assert(scatter.Count == 1 && scatter[0].PartitionName == "preloader" && scatter[0].FileName == "preloader.bin", "ParseMtkScatterFile parses scatter");
 
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);

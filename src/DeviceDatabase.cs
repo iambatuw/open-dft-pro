@@ -107,14 +107,14 @@ namespace OpenDFT
 
         public static readonly List<Tuple<string, string[]>> DiagPortCodes = new List<Tuple<string, string[]>>
         {
-            Tuple.Create("Xiaomi Qualcomm", new[] { "*#*#717717#*#*  and  *#*#13491#*#*", "New Diag code: *#*#73694264#*#*" }),
-            Tuple.Create("Vestel Qualcomm", new[] { "#*25001111#" }),
-            Tuple.Create("One Plus Diag Code", new[] { "*#801#  and  *#8011#", "EngineerMode -> Rndis, diag switch -> ON" }),
-            Tuple.Create("MEIZU Diag Code", new[] { "*#*#3646633#*#*" }),
-            Tuple.Create("Huawei Diag Code", new[] { "*#*#2846579#*#*" }),
-            Tuple.Create("Vivo Diag Code", new[] { "*#558# -> Quality Verification Test -> Debugging Port" }),
-            Tuple.Create("Infinix Diag Code", new[] { "*#9646633#", "*#*#3646633#*#*" }),
-            Tuple.Create("Infinix Enable Usb Debug", new[] { "*#05#*  &  *#*#456#*#*" }),
+            Tuple.Create("Xiaomi Qualcomm", new[] { "*#*#717717#*#*  and  *#*#13491#*#*", "New Diag code: *#*#73694364#*#*" }),
+            Tuple.Create("Vestel Qualcomm", new[] { "#*20081111#" }),
+            Tuple.Create("One Plus Diag Code", new[] { "*#801#  and  *#8011#", "EngineerMode", "Rndis, diag switch = ON" }),
+            Tuple.Create("MEIZU Diag Code", new[] { "*#*#88#*#*" }),
+            Tuple.Create("Huawei Diag Code", new[] { "*#*# 2846579#*#*" }),
+            Tuple.Create("Vivo Diag Code", new[] { "*#558# (Quality verification test / development / Debugging port)" }),
+            Tuple.Create("Infinix Diag Code", new[] { "####7878#", "####8787#" }),
+            Tuple.Create("Infinix Enable Usb Debug", new[] { "*#85# & *#*#49#*#*" }),
             Tuple.Create("RedMagic Diag Code", new[] { "*#7678#" })
         };
 

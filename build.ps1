@@ -8,26 +8,32 @@ if (-not (Test-Path $csc)) {
 
 New-Item -ItemType Directory -Force -Path "release", "tests" | Out-Null
 
-Write-Host "[1/3] OpenDFT.exe derleniyor (Native C# WPF - DFT Pro UI)..." -ForegroundColor Cyan
+Write-Host "[1/3] OpenDFT.exe derleniyor (Native C# WPF v4.0 - DFT Pro Parity)..." -ForegroundColor Cyan
 & $csc -nologo -optimize+ -target:winexe -out:"release\OpenDFT.exe" `
     -r:"$fx\WPF\PresentationFramework.dll" `
     -r:"$fx\WPF\PresentationCore.dll" `
     -r:"$fx\WPF\WindowsBase.dll" `
     -r:"$fx\System.Xaml.dll" `
     -r:"$fx\System.Management.dll" `
+    -r:"$fx\System.Xml.dll" `
+    -r:"$fx\System.Xml.Linq.dll" `
     "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DeviceService.cs" "src\ConfirmDialog.cs" "src\MainWindow.cs" "src\Program.cs"
 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[2/3] Birim testleri derleniyor..." -ForegroundColor Cyan
 & $csc -nologo -target:exe -out:"tests\OpenDFT.Tests.exe" `
+    -r:"$fx\System.Xml.dll" `
+    -r:"$fx\System.Xml.Linq.dll" `
     "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "tests\Program.cs"
 
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host "[3/3] Birim testleri calistiriliyor..." -ForegroundColor Cyan
-& "tests\OpenDFT.Tests.exe"
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "[3/3] Birim testleri calistiriliyor..." -ForegroundColor Cyan
+    & "tests\OpenDFT.Tests.exe"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    exit $LASTEXITCODE
+}
 
 $sizeKb = [math]::Round((Get-Item "release\OpenDFT.exe").Length / 1KB, 1)
 Write-Host "`nBasarili! release\OpenDFT.exe ($sizeKb KB)" -ForegroundColor Green

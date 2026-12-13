@@ -138,6 +138,10 @@ namespace OpenDFT
         public string BatteryVoltage { get; set; }
         public string UsbConfig { get; set; }
         public string RootStatus { get; set; }
+        public string SamsungCsc { get; set; }
+        public string KnoxWarrantyBit { get; set; }
+        public string OneUiVersion { get; set; }
+        public string KernelVersion { get; set; }
     }
 
     public sealed class FastbootInfo
@@ -219,6 +223,14 @@ namespace OpenDFT
         {
             Args = new List<string>();
         }
+    }
+
+    public sealed class FirmwarePartEntry
+    {
+        public string PartitionName { get; set; }
+        public string FileName { get; set; }
+        public string TypeOrSector { get; set; }
+        public string SizeOrSectors { get; set; }
     }
 
     public sealed class ActionResult

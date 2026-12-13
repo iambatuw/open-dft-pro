@@ -240,10 +240,11 @@ namespace OpenDFT
             var dfDataRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "df -h /data" }, 5000);
             var seRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getenforce" }, 5000);
             var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which su" }, 5000);
+            var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
 
             var dfParts = OutputParsers.ParseDfPartitions(dfDataRes.Stdout);
             string dataSummary = dfParts.Count > 0
-                ? string.Format("Total: {0} | Used: {1} ({2}) | Free: {3}", dfParts[0].Size, dfParts[0].Used, dfParts[0].UsePercent, dfParts[0].Available)
+                ? string.Format("{0} Free / {1} Total ({2} Used)", dfParts[0].Available, dfParts[0].Size, dfParts[0].UsePercent)
                 : "-";
 
             string miOs = FirstProp(props, new[] { "ro.mi.os.version.name", "ro.miui.ui.version.name", "ro.build.display.id" }, "-");
@@ -251,6 +252,8 @@ namespace OpenDFT
             string region = FirstProp(props, new[] { "ro.miui.region", "ro.boot.hwc", "ro.product.mod_device" }, "-");
             string flashLocked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
             string lockedLabel = flashLocked == "1" ? "Locked (1)" : (flashLocked == "0" ? "Unlocked (0)" : flashLocked);
+            string oneUiRaw = FirstProp(props, new[] { "ro.build.version.oneui" }, "");
+            string oneUiLabel = string.IsNullOrEmpty(oneUiRaw) ? "-" : oneUiRaw;
 
             return new DeviceDetailedInfo
             {
@@ -274,9 +277,9 @@ namespace OpenDFT
                 FlashLocked = lockedLabel,
                 VerifiedBootState = FirstProp(props, new[] { "ro.boot.verifiedbootstate" }, "-"),
                 VbmetaState = FirstProp(props, new[] { "ro.boot.vbmeta.device_state" }, "-"),
-                Baseband = FirstProp(props, new[] { "gsm.version.baseband" }, "-"),
+                Baseband = OutputParsers.DeduplicateBaseband(FirstProp(props, new[] { "gsm.version.baseband" }, "-")),
                 SimState = FirstProp(props, new[] { "gsm.sim.state" }, "-"),
-                OperatorName = FirstProp(props, new[] { "gsm.operator.alpha", "gsm.sim.operator.alpha" }, "-"),
+                OperatorName = FirstProp(props, new[] { "gsm.operator.alpha", "gsm.sim.operator.alpha" }, "-").Trim(','),
                 AbSlot = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "A-Only"),
                 DynamicPartitions = FirstProp(props, new[] { "ro.boot.dynamic_partitions" }, "-"),
                 EncryptionState = FirstProp(props, new[] { "ro.crypto.state" }, "-"),
@@ -291,7 +294,11 @@ namespace OpenDFT
                 BatteryHealth = bHealth,
                 BatteryVoltage = bVolt,
                 UsbConfig = FirstProp(props, new[] { "sys.usb.config", "persist.sys.usb.config" }, "-"),
-                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Root Present (su)" : "No Root (Stock)"
+                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Root Present (su)" : "No Root (Stock)",
+                SamsungCsc = FirstProp(props, new[] { "ro.csc.sales_code", "ril.sales_code" }, "-"),
+                KnoxWarrantyBit = FirstProp(props, new[] { "ro.boot.warranty_bit", "ro.warranty_bit" }, "-"),
+                OneUiVersion = oneUiLabel,
+                KernelVersion = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim()
             };
         }
 
@@ -448,17 +455,51 @@ namespace OpenDFT
         {
             string s = SafetyGuard.SanitizeSerial(serial);
             var info = ReadDeviceDetailedInfo(s);
-            var telRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys telephony.registry | grep -E 'mServiceState|mDataConnectionState|mCallState' | head -n 8" }, 8000);
+            var telRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys telephony.registry | grep -E 'mServiceState=|mDataConnectionState='" }, 8000);
+            var parsedTel = OutputParsers.ParseTelephonyRegistry(telRes.Stdout);
+
             var sb = new StringBuilder();
             sb.AppendLine("Baseband         : " + info.Baseband);
             sb.AppendLine("SIM State        : " + info.SimState);
-            sb.AppendLine("Operator         : " + info.OperatorName);
-            if (!string.IsNullOrWhiteSpace(telRes.Stdout))
+            sb.AppendLine("Operator         : " + (string.IsNullOrEmpty(info.OperatorName) ? "-" : info.OperatorName));
+            foreach (var line in parsedTel)
             {
-                foreach (var line in telRes.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                    sb.AppendLine("Telephony        : " + line.Trim());
+                sb.AppendLine(line);
             }
             return sb.ToString().TrimEnd();
+        }
+
+        public List<string> InspectOdinTarHeaders(string tarPath)
+        {
+            var items = new List<string>();
+            if (string.IsNullOrWhiteSpace(tarPath) || !File.Exists(tarPath))
+                return items;
+
+            using (var fs = File.OpenRead(tarPath))
+            {
+                byte[] header = new byte[512];
+                while (fs.Read(header, 0, 512) == 512)
+                {
+                    bool allZero = true;
+                    for (int i = 0; i < 512; i++) { if (header[i] != 0) { allZero = false; break; } }
+                    if (allZero) break;
+
+                    string name = Encoding.ASCII.GetString(header, 0, 100).TrimEnd('\0', ' ');
+                    string sizeOctal = Encoding.ASCII.GetString(header, 124, 12).TrimEnd('\0', ' ');
+                    long size = 0;
+                    try { size = Convert.ToInt64(sizeOctal, 8); } catch { }
+
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        double mb = size / (1024.0 * 1024.0);
+                        items.Add(string.Format("{0,-30} ({1:0.0} MB)", name, mb));
+                    }
+
+                    long blocks = (size + 511) / 512;
+                    fs.Seek(blocks * 512, SeekOrigin.Current);
+                }
+            }
+            return items;
         }
 
         public ActionResult ExecuteSafeAction(SafeActionRequest req)

@@ -148,6 +148,41 @@ namespace OpenDFT
                         preview.Warning = "Opens Xiaomi Qualcomm Diag dialer trigger (*#*#717717#*#*) without root.";
                         break;
 
+                    case "adb_enable_diag_oppo":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23801%23\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens Oppo/OnePlus EngineerMode Diag dialer trigger (*#801#).";
+                        break;
+
+                    case "adb_enable_diag_vivo":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23558%23\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens Vivo Quality Verification / Debugging Port menu (*#558#).";
+                        break;
+
+                    case "adb_enable_diag_huawei":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23*%232846579%23*%23*\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens Huawei ProjectMenu Diag dialer trigger (*#*#2846579#*#*).";
+                        break;
+
+                    case "adb_samsung_test_menu":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%230*%23\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens Samsung Service / Hardware Test Menu (*#0*#).";
+                        break;
+
+                    case "adb_reboot_download":
+                        preview.Args.Add("reboot");
+                        preview.Args.Add("download");
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Reboots Samsung device into Odin Download Mode.";
+                        break;
+
                     case "adb_sideload_zip":
                         string zipPath = ValidateLocalFilePath(req.LocalFilePath, ".zip");
                         preview.Args.Add("sideload");

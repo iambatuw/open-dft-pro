@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace OpenDFT
 {
@@ -22,12 +25,7 @@ namespace OpenDFT
                 var parts = Regex.Split(line, @"\s+");
                 if (parts.Length < 2) continue;
 
-                var dev = new AdbDevice
-                {
-                    Serial = parts[0],
-                    State = parts[1]
-                };
-
+                var dev = new AdbDevice { Serial = parts[0], State = parts[1] };
                 for (int i = 2; i < parts.Length; i++)
                 {
                     int idx = parts[i].IndexOf(':');
@@ -39,7 +37,6 @@ namespace OpenDFT
                     else if (key == "device") dev.Device = val;
                     else if (key == "transport_id") dev.TransportId = val;
                 }
-
                 list.Add(dev);
             }
             return list;
@@ -90,12 +87,80 @@ namespace OpenDFT
             foreach (var raw in lines)
             {
                 var m = regex.Match(raw.Trim());
-                if (m.Success)
-                {
-                    map[m.Groups[1].Value] = m.Groups[2].Value;
-                }
+                if (m.Success) map[m.Groups[1].Value] = m.Groups[2].Value;
             }
             return map;
+        }
+
+        public static string DeduplicateBaseband(string rawBaseband)
+        {
+            if (string.IsNullOrWhiteSpace(rawBaseband) || rawBaseband == "-") return "-";
+            var parts = rawBaseband.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                   .Select(p => p.Trim())
+                                   .Where(p => !string.IsNullOrEmpty(p))
+                                   .Distinct(StringComparer.OrdinalIgnoreCase)
+                                   .ToList();
+            if (parts.Count == 0) return "-";
+            return string.Join(" | ", parts);
+        }
+
+        public static List<string> ParseTelephonyRegistry(string dumpsysOutput)
+        {
+            var summary = new List<string>();
+            if (string.IsNullOrWhiteSpace(dumpsysOutput))
+            {
+                summary.Add("Telephony Registry : No data available");
+                return summary;
+            }
+
+            var lines = dumpsysOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            int simIndex = 0;
+
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("mServiceState=", StringComparison.OrdinalIgnoreCase))
+                {
+                    simIndex++;
+                    string voice = ExtractMatch(line, @"mVoiceRegState=\d+\(([^)]+)\)", "-");
+                    string data = ExtractMatch(line, @"mDataRegState=\d+\(([^)]+)\)", "-");
+                    string op = ExtractMatch(line, @"mOperatorAlphaLong=([^,\s}]+)", "-");
+                    string voiceTech = ExtractMatch(line, @"getRilVoiceRadioTechnology=\d+\(([^)]+)\)", "-");
+                    string dataTech = ExtractMatch(line, @"getRilDataRadioTechnology=\d+\(([^)]+)\)", "-");
+                    string bw = ExtractMatch(line, @"mCellBandwidths=\[(\d+)\]", "");
+                    string mcc = ExtractMatch(line, @"mMcc=([^,\s}]+)", "");
+                    string mnc = ExtractMatch(line, @"mMnc=([^,\s}]+)", "");
+                    string mccMnc = (!string.IsNullOrEmpty(mcc) && !string.IsNullOrEmpty(mnc)) ? (mcc + "-" + mnc) : "-";
+
+                    if (voice == "OUT_OF_SERVICE" && op == "null")
+                    {
+                        summary.Add(string.Format("SIM Slot {0}       : ABSENT / OUT_OF_SERVICE", simIndex));
+                    }
+                    else
+                    {
+                        string bwText = !string.IsNullOrEmpty(bw) ? string.Format(" ({0} kHz)", bw) : "";
+                        summary.Add(string.Format("SIM Slot {0}       : Voice={1} | Data={2}", simIndex, voice, data));
+                        summary.Add(string.Format("  Operator / RAT : {0} [{1}] | Voice={2} | Data={3}{4}", op, mccMnc, voiceTech, dataTech, bwText));
+                    }
+                }
+                else if (line.StartsWith("mDataConnectionState=", StringComparison.OrdinalIgnoreCase) && simIndex > 0)
+                {
+                    string dc = line.Substring(21).Trim();
+                    string dcLabel = dc == "2" ? "Connected" : (dc == "0" ? "Disconnected" : (dc == "-1" ? "Absent/Idle" : dc));
+                    summary.Add(string.Format("  Data Link {0}    : {1}", simIndex, dcLabel));
+                }
+            }
+
+            if (summary.Count == 0)
+                summary.Add("Telephony Registry : No active phone slots parsed");
+
+            return summary;
+        }
+
+        private static string ExtractMatch(string input, string pattern, string fallback)
+        {
+            var m = Regex.Match(input, pattern);
+            return m.Success ? m.Groups[1].Value : fallback;
         }
 
         public static void ParseDumpsysBattery(string output, out string level, out string status, out string temp)
@@ -118,9 +183,7 @@ namespace OpenDFT
             {
                 string line = raw.Trim();
                 if (line.StartsWith("level:", StringComparison.OrdinalIgnoreCase))
-                {
                     level = line.Substring(6).Trim() + "%";
-                }
                 else if (line.StartsWith("status:", StringComparison.OrdinalIgnoreCase))
                 {
                     string code = line.Substring(7).Trim();
@@ -143,13 +206,13 @@ namespace OpenDFT
                 else if (line.StartsWith("voltage:", StringComparison.OrdinalIgnoreCase))
                 {
                     int mv;
-                    if (int.TryParse(line.Substring(8).Trim(), out mv))
+                    if (int.TryParse(line.Substring(8).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out mv))
                         voltage = (mv / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " V";
                 }
                 else if (line.StartsWith("temperature:", StringComparison.OrdinalIgnoreCase))
                 {
                     int tenths;
-                    if (int.TryParse(line.Substring(12).Trim(), out tenths))
+                    if (int.TryParse(line.Substring(12).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out tenths))
                         temp = (tenths / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + " °C";
                 }
             }
@@ -254,14 +317,62 @@ namespace OpenDFT
                     string pkg = line.Substring(8).Trim();
                     if (!string.IsNullOrEmpty(pkg))
                     {
-                        list.Add(new PackageInfo
-                        {
-                            PackageName = pkg,
-                            IsSystem = isSystem,
-                            IsDisabled = isDisabled
-                        });
+                        list.Add(new PackageInfo { PackageName = pkg, IsSystem = isSystem, IsDisabled = isDisabled });
                     }
                 }
+            }
+            return list;
+        }
+
+        public static List<FirmwarePartEntry> ParseQualcommRawprogramXml(string xmlContent)
+        {
+            var list = new List<FirmwarePartEntry>();
+            if (string.IsNullOrWhiteSpace(xmlContent)) return list;
+
+            var doc = XDocument.Parse(xmlContent);
+            foreach (var el in doc.Descendants("program"))
+            {
+                string label = (string)el.Attribute("label") ?? "-";
+                string file = (string)el.Attribute("filename") ?? "";
+                string sector = (string)el.Attribute("start_sector") ?? "-";
+                string numSec = (string)el.Attribute("num_partition_sectors") ?? "-";
+                list.Add(new FirmwarePartEntry
+                {
+                    PartitionName = label,
+                    FileName = string.IsNullOrEmpty(file) ? "(none)" : file,
+                    TypeOrSector = "Sector " + sector,
+                    SizeOrSectors = numSec + " sectors"
+                });
+            }
+            return list;
+        }
+
+        public static List<FirmwarePartEntry> ParseMtkScatterFile(string scatterContent)
+        {
+            var list = new List<FirmwarePartEntry>();
+            if (string.IsNullOrWhiteSpace(scatterContent)) return list;
+
+            string curPart = null, curFile = null, curType = null, curSize = null;
+            var lines = scatterContent.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("- partition_index:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrEmpty(curPart))
+                    {
+                        list.Add(new FirmwarePartEntry { PartitionName = curPart, FileName = curFile ?? "NONE", TypeOrSector = curType ?? "-", SizeOrSectors = curSize ?? "-" });
+                    }
+                    curPart = curFile = curType = curSize = null;
+                }
+                else if (line.StartsWith("partition_name:", StringComparison.OrdinalIgnoreCase)) curPart = line.Substring(15).Trim();
+                else if (line.StartsWith("file_name:", StringComparison.OrdinalIgnoreCase)) curFile = line.Substring(10).Trim();
+                else if (line.StartsWith("operation_type:", StringComparison.OrdinalIgnoreCase)) curType = line.Substring(15).Trim();
+                else if (line.StartsWith("partition_size:", StringComparison.OrdinalIgnoreCase)) curSize = line.Substring(15).Trim();
+            }
+            if (!string.IsNullOrEmpty(curPart))
+            {
+                list.Add(new FirmwarePartEntry { PartitionName = curPart, FileName = curFile ?? "NONE", TypeOrSector = curType ?? "-", SizeOrSectors = curSize ?? "-" });
             }
             return list;
         }

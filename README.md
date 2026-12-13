@@ -1,28 +1,30 @@
-# OpenDFT v3.1
+# OpenDFT v4.0
 
-**OpenDFT**, Android cihazlar için geliştirilmiş **açık kaynaklı, virüssüz ve Native C# WPF** tabanlı masaüstü servis, tanılama ve yönetim aracıdır (**~181 KB** tek parça `.exe`).
-
----
-
-## Öne Çıkan Özellikler
-
-- **Birebir DFT Pro Arayüz ve Tipografi Uyumu**:
-  - Üst koyu bar (`Screenshot`, `Install Drivers`, `Account`, `Changelog`, `DIAG Codes`, `Apk Manager` ve ortada turuncu `OpenDFT` başlığı).
-  - Sol panelde `Scan ADB` / `STOP`, `Scan PORT` / `AUTO` otomatik cihaz tarama, `Dial DIAG PORT Code` referans tablosu ve canlı çok renkli `Operation Log` + alt ilerleme çubuğu.
-  - Sağ panelde `Xiaomi`, `Qualcomm`, `Huawei`, `Oppo/Realme`, `MediaTek`, `Samsung`, `Vivo`, `Unisoc`, `Rockchip`, `Google(pixel)` sekmeleri, `Xiaomi Special` alt sekmeleri (`Security Tools`, `QCN Tool`, `Mi Asistan`, `Partition / Slot`, `Apk Manager`) ve `Tools` / `TWRP / Root & Service Mode` 2 sütunlu işlem butonları.
-- **Kapsamlı `Read Info [adb]`, `Read Info [Diag]` & `Read Info [Fastboot]`**:
-  - Model, Pazar Adı, Product/Codename, Platform/SoC, CPU ABI, Android/SDK, MIUI/HyperOS sürümü, Güvenlik Yaması, Build ID, Bölge/SKU, Baseband, SIM/Operatör, Bootloader & AVB (`flash.locked`, `verifiedbootstate`, `vbmeta`), A/B Slot, Şifreleme, SELinux, Ekran Çözünürlüğü/DPI, RAM, `/data` Depolama, Batarya Sağlık/Voltaj/Sıcaklık, USB Config ve Root bilgilerini satır satır döker.
-- **DIAG Port, Temp Root & Gerçek Servis İşlemleri**:
-  - `Enable Diag`, `Enable Diag(new)` (HyperOS/MIUI rootlu USB config), `Enable Diag(No Root)` (`*#*#717717#*#*` çağrı tetikleyici + WMI port izleme).
-  - **Temp Root & Make Root Analizi**: Kernel (`uname -r`), GKI 2.0 (KernelSU/APatch) uyumu, `init_boot` / `boot` bölümü ve bootloader kilidini analiz eder; kalıcı yazım yapmadan **RAM üzerinden geçici boot (`fastboot boot`)** akışı sunar.
-  - **Disable Update(adb)** (`com.android.updater` / analitik paketlerini User 0 için devre dışı bırakma), **Mi Assistant / ADB Sideload (.zip)**, **APK Yedekleme/Yükleme**, **Logcat `*:E`**, **DRM/Widevine** ve **65+ güncel cihaz veritabanı**.
-- **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super`) yanlışlıkla silme veya flash yapılmasını engeller.
+**OpenDFT**, Android cihazlar için geliştirilmiş **açık kaynaklı, virüssüz ve Native C# WPF** tabanlı çoklu marka servis, tanılama ve yazılım inceleme aracıdır (**~215 KB** tek parça `.exe`).
 
 ---
 
-## Not (Baseband / IMEI)
+## v4.0 Yenilikleri (DFT Pro Arayüz ve İşlev Analizi Sonrası)
 
-IMEI ve şebeke kimliği düzenlemeleri ülkeden ülkeye farklı yasal düzenlemelere tabidir. **OpenDFT** IMEI yazma/değiştirme işlevi içermez; yalnızca Baseband/Modem/SIM ve DIAG portu durumunu salt okunur olarak denetler.
+- **10 Markanın Tamamı İçin Özgün Alt Sekmeler**:
+  - **Xiaomi**: `Xiaomi Special` (`Tools` + `TWRP Mode / Root & Backup` + `Security Tools` / `QCN Tool` / `Mi Asistan` / `Partition / Slot` / `Apk Manager`), `Adb Services`, `MediaTek`, `Flash EDL`, `Service EDL`, `Make Root`, `Fastboot`.
+  - **Samsung**: `Flash (Odin .tar/.tar.md5 Inspector)`, `Download / CSC` (Knox Warranty Bit, CSC, OneUI), `Service EDL`, `Adb Tools / MTP` (`*#0*#` test menüsü, `adb reboot download`).
+  - **Qualcomm**: `EDL Mode (9008)`, `DIAG & Radio`, `XML Partition Reader` (`rawprogram*.xml` okuyucu), `ADB / Fastboot`.
+  - **MediaTek**: `Services` (`Settings`: `USB DK`, `Comport`, `Set Custom DA`), `Flash (Scatter .txt Parser)`, `BROM / Preloader Port` (`VID_0E8D`), `ADB / Fastboot`.
+  - **Huawei**: `MediaTek`, `HiSilicon`, `Service EDL` (`Services` / `Flash` alt görünümü).
+  - **Oppo/Realme**, **Vivo**, **Unisoc (.pac & T760/T820)**, **Rockchip**, **Google(pixel)** (`init_boot` / Tensor G1–G4): Her birine özgü model listesi, Diag tetikleyici ve servis menüleri.
+- **Temizlenmiş `Read Info [adb]` & `Read Info [Diag]` Çıktısı**:
+  - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
+  - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
+- **Temp Root & Make Root Analizi (`Auto with adb`)**:
+  - Kernel sürümü (`uname -r`), GKI 2.0 uyumu (`KernelSU` / `APatch` / `Magisk`), `init_boot` / `boot` / `vendor_boot` bölümü ve Bootloader kilit durumunu analiz eder; açık bootloader üzerinde kalıcı yazım yapmadan RAM üzerinden `fastboot boot <.img>` akışını başlatır.
+
+---
+
+## Sınırlar ve Güvenlik
+
+- **IMEI Yazma / QCN IMEI Değiştirme**: Güvenlik ve politika gereği OpenDFT içerisinde yer almaz (yalnızca salt okunur Baseband, SIM, Telephony ve COM/Diag portu tanılaması sunulur).
+- **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super`) silme veya flash yapılmasını engeller.
 
 ---
 
@@ -32,6 +34,5 @@ IMEI ve şebeke kimliği düzenlemeleri ülkeden ülkeye farklı yasal düzenlem
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Çıktılar:
-- `release\OpenDFT.exe` (Tek parça bağımsız Windows WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (26 adet güvenlik, veritabanı ve çıktı ayrıştırma birim testi)
+- `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
+- `tests\OpenDFT.Tests.exe` (31 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
