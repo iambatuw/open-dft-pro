@@ -54,8 +54,10 @@ namespace OpenDFT
         {
             get
             {
+                if (!string.IsNullOrEmpty(Model) && !string.IsNullOrEmpty(Product))
+                    return string.Format("{0}[{1}]:{2}", Model, Product, Serial);
                 string name = !string.IsNullOrEmpty(Model) ? Model : (!string.IsNullOrEmpty(Device) ? Device : Serial);
-                return string.Format("{0}  [{1}]  ({2})", name, Serial, State);
+                return string.Format("{0} ({1})", name, State);
             }
         }
     }
@@ -142,6 +144,16 @@ namespace OpenDFT
         public string KnoxWarrantyBit { get; set; }
         public string OneUiVersion { get; set; }
         public string KernelVersion { get; set; }
+        public string SocManufacturer { get; set; }
+        public string SocModel { get; set; }
+        public string HardwareInfo { get; set; }
+        public string BusinessVersion { get; set; }
+        public string TimeZone { get; set; }
+        public string FrpPst { get; set; }
+        public string BtMac { get; set; }
+        public string WifiMac { get; set; }
+        public string CpuId { get; set; }
+        public string BootSerialNo { get; set; }
     }
 
     public sealed class FastbootInfo

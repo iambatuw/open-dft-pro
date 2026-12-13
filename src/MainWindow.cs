@@ -43,6 +43,7 @@ namespace OpenDFT
         private CheckBox _autoCheck;
         private RichTextBox _logBox;
         private ProgressBar _progressBar;
+        private TextBlock _progressText;
 
         // Right Panel Controls
         private readonly Dictionary<BrandTab, Border> _brandTabBorders = new Dictionary<BrandTab, Border>();
@@ -239,7 +240,7 @@ namespace OpenDFT
             stopContent.Children.Add(new TextBlock { Text = "✕ ", Foreground = B("#E53935"), FontWeight = FontWeights.Bold, FontSize = 10 });
             stopContent.Children.Add(new TextBlock { Text = "STOP", Foreground = Brushes.White, FontSize = 11 });
             _stopBtn = new Button { Content = stopContent, Height = 23, Background = B(ColTopBar), BorderBrush = B("#474B4F"), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
-            _stopBtn.Click += (s, e) => { _isBusy = false; _progressBar.IsIndeterminate = false; _progressBar.Value = 0; AppendLog("#D32F2F", "Operation halted by user."); };
+            _stopBtn.Click += (s, e) => { _isBusy = false; _progressBar.IsIndeterminate = false; _progressBar.Value = 0; if (_progressText != null) _progressText.Text = ""; AppendLog("#D32F2F", "Operation halted by user."); };
             Grid.SetColumn(_stopBtn, 2);
             row0.Children.Add(_stopBtn);
             Grid.SetRow(row0, 0);
@@ -265,22 +266,22 @@ namespace OpenDFT
             Grid.SetRow(row1, 1);
             grid.Children.Add(row1);
 
-            var logBorder = new Border { Background = B(ColLogBg), BorderBrush = B("#BFBFBF"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 4) };
+            var logBorder = new Border { Background = B("#F7F7F7"), BorderBrush = B("#BFBFBF"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 4) };
             _logBox = new RichTextBox
             {
                 IsReadOnly = true,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Foreground = B("#111111"),
-                FontFamily = new FontFamily("Consolas"),
-                FontSize = 10.5,
+                Foreground = B("#222222"),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 11.5,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(6, 5, 6, 5)
+                Padding = new Thickness(8, 6, 8, 6)
             };
             _logBox.SizeChanged += (s, e) =>
             {
-                if (!_logHasOperations && _logBox.ActualWidth > 40)
+                if (_logBox.ActualWidth > 40)
                     _logBox.Document.PageWidth = _logBox.ActualWidth - 20;
             };
             var ctx = new ContextMenu();
@@ -292,9 +293,13 @@ namespace OpenDFT
             Grid.SetRow(logBorder, 2);
             grid.Children.Add(logBorder);
 
-            _progressBar = new ProgressBar { Height = 12, Minimum = 0, Maximum = 100, Value = 0, Background = B("#E6E6E6"), Foreground = B(ColBluePrimary), BorderBrush = B("#C0C0C0"), BorderThickness = new Thickness(1) };
-            Grid.SetRow(_progressBar, 3);
-            grid.Children.Add(_progressBar);
+            var progGrid = new Grid { Height = 15 };
+            _progressBar = new ProgressBar { Height = 15, Minimum = 0, Maximum = 100, Value = 0, Background = B("#E6E6E6"), Foreground = B("#1E88E5"), BorderBrush = B("#C0C0C0"), BorderThickness = new Thickness(1) };
+            _progressText = new TextBlock { Text = "", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = B("#111111"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            progGrid.Children.Add(_progressBar);
+            progGrid.Children.Add(_progressText);
+            Grid.SetRow(progGrid, 3);
+            grid.Children.Add(progGrid);
 
             return grid;
         }
@@ -1190,22 +1195,36 @@ namespace OpenDFT
 
         private UIElement BuildNestedQcnToolView()
         {
+            var gb = CreateDftGroupBox("Read Security & Telemetry (Read-Only)");
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = "QCN / Radio & Modem Telemetry (Read-Only Inspector)", FontSize = 12, Foreground = B("#222222"), Margin = new Thickness(0, 0, 0, 6) });
-            sp.Children.Add(new TextBlock { Text = "Inspect COM Diag port state, active baseband, parsed LTE/SIM carrier metrics & export device snapshot. IMEI modification in QCN is excluded.", FontSize = 11, Foreground = B("#555555"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            var bDiag = CreateDftBlueButton("Read Baseband & Telephony", 26);
-            bDiag.Width = 190;
-            bDiag.Margin = new Thickness(0, 0, 8, 0);
-            bDiag.Click += async (s, e) => await ReadRadioDiagAsync();
-            row.Children.Add(bDiag);
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Read-only Qualcomm Radio, Baseband & QCN/xQCN file inspection. IMEI modification / NV rewriting is excluded by safety policy.",
+                FontSize = 11,
+                Foreground = B("#555555"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
 
-            var bSnap = CreateDftBlueButton("Export Device Snapshot", 26);
-            bSnap.Width = 175;
-            bSnap.Click += async (s, e) => await ExportDiagnosticSnapshotAsync();
-            row.Children.Add(bSnap);
-            sp.Children.Add(row);
-            return sp;
+            var g = CreateTwoColumnBlueGrid();
+            AddGridBtn(g, 0, 0, "READ QCN / Radio Status", async () => await ReadRadioDiagAsync());
+            AddGridBtn(g, 0, 1, "Inspect .qcn / .xqcn Header", () =>
+            {
+                var dlg = new OpenFileDialog { Filter = "Qualcomm QCN (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
+                if (dlg.ShowDialog() == true)
+                {
+                    var fi = new FileInfo(dlg.FileName);
+                    AppendLogRaw(ColBluePrimary, "Inspect QCN File");
+                    AppendLogField("File Name", fi.Name);
+                    AppendLogField("Size", string.Format("{0:0.0} KB ({1} bytes)", fi.Length / 1024.0, fi.Length));
+                    AppendLogRaw(ColBluePrimary, "Operation: Inspect QCN Finish");
+                }
+            });
+            AddGridBtn(g, 1, 0, "Read Critical Partition List", async () => await DumpPartitionsToLogAsync());
+            AddGridBtn(g, 1, 1, "Export Security Snapshot", async () => await ExportDiagnosticSnapshotAsync());
+            sp.Children.Add(g);
+            gb.Content = sp;
+            return gb;
         }
 
         private UIElement BuildNestedPartitionsView()
@@ -1478,17 +1497,14 @@ namespace OpenDFT
             return idx > 0 ? raw.Substring(0, idx) : raw;
         }
 
-        // AUTHENTIC DFT PRO LOG OUTPUT (Clean aligned lines, no repetitive timestamps or wrapping!)
+        // EXACT DFT PRO LOG OUTPUT (matches screen / cd2c872f.jpg: Bold blue header, charcoal label, bright blue value!)
         private async Task ReadFullInfoAdbAsync()
         {
             string serial = SelectedAdbSerial();
             if (serial == null) { AppendLog("#D32F2F", "No ADB device connected! Enable USB Debugging first."); return; }
 
             var sw = Stopwatch.StartNew();
-            StartOperationRaw("Connecting to device...");
-            AppendLogRaw("#222222", "Initializing connection [ADB]...");
-            AppendLogRaw("#222222", "Reading device information...");
-            AppendLogRaw("#222222", "");
+            StartOperationRaw("Read Information [adb]", isHeader: true);
             try
             {
                 var info = await Task.Run(() => _service.ReadDeviceDetailedInfo(serial));
@@ -1499,28 +1515,36 @@ namespace OpenDFT
                 AppendLogField("Product", info.Codename);
                 AppendLogField("Marketname", info.MarketName);
                 AppendLogField("Region", info.RegionSku);
-                AppendLogField("Hardware", string.Format("{0} ({1})", info.Hardware, info.Board));
+                AppendLogField("Hardware", info.Hardware);
+                AppendLogField("Soc manufacturer", info.SocManufacturer);
+                AppendLogField("Soc model", info.SocModel);
+                AppendLogField("Serialno", info.BootSerialNo);
+                if (info.BtMac != "-") AppendLogField("BTMAC", info.BtMac);
+                if (info.WifiMac != "-") AppendLogField("WIFIMAC", info.WifiMac);
+                if (info.CpuId != "-") AppendLogField("CPUID", info.CpuId);
+                AppendLogField("Hardware Info", info.HardwareInfo);
+                AppendLogField("Version", info.AndroidVersion);
+                AppendLogField("SdkVersion", info.SdkVersion);
                 AppendLogField("Android Cpu", info.CpuAbi);
-                AppendLogField("Version", string.Format("{0} (SDK {1})", info.AndroidVersion, info.SdkVersion));
-                AppendLogField("Software version", info.IncrementalVersion);
-                AppendLogField("OS Version", info.MiuiOrOsVersion);
+                AppendLogField("Android platform", info.Board);
+                AppendLogField("Board name", info.Codename);
                 AppendLogField("Security patch", info.SecurityPatch);
-                AppendLogField("Build ID", info.BuildId);
+                AppendLogField("Software version", info.IncrementalVersion);
+                AppendLogField("Business version", info.BusinessVersion);
+                AppendLogField("Time Zone", info.TimeZone);
+                AppendLogField("Root Access", info.RootStatus);
+                if (info.FrpPst != "-") AppendLogField("FRP PST", info.FrpPst);
+                AppendLogField("Bootloader state", info.FlashLocked);
+                AppendLogField("Crypto State", info.EncryptionState);
+                AppendLogField("Activated slot", info.AbSlot);
                 AppendLogField("Modem", info.Baseband);
                 AppendLogField("SIM / Operator", string.Format("{0} ({1})", info.SimState, info.OperatorName));
-                AppendLogField("Bootloader state", string.Format("{0} (AVB: {1})", info.FlashLocked, info.VerifiedBootState));
-                AppendLogField("Crypto / SELinux", string.Format("{0} / {1}", info.EncryptionState, info.Selinux));
-                AppendLogField("Activated slot", string.Format("{0} (Dynamic: {1})", info.AbSlot, info.DynamicPartitions));
                 if (info.SamsungCsc != "-" || info.KnoxWarrantyBit != "-")
-                    AppendLogField("Samsung CSC/Knox", string.Format("{0} | Knox: {1} | OneUI: {2}", info.SamsungCsc, info.KnoxWarrantyBit, info.OneUiVersion));
-                AppendLogField("Kernel", info.KernelVersion);
-                AppendLogField("Display / RAM", string.Format("{0} @ {1} | {2}", info.DisplayResolution, info.DisplayDensity, info.RamTotal));
-                AppendLogField("Data Storage", info.DataStorageSummary);
-                AppendLogField("Battery", string.Format("{0} | {1} | {2} ({3}, {4})", info.BatteryLevel, info.BatteryStatus, info.BatteryTemp, info.BatteryHealth, info.BatteryVoltage));
-                AppendLogField("Root Status", info.RootStatus);
-                AppendLogRaw("#222222", "");
-                AppendLogRaw("#444444", string.Format("Elapsed time : {0:00}:{1:00}", sw.Elapsed.Minutes, sw.Elapsed.Seconds));
-                AppendLogRaw("#1B8A5A", "Operation: Read Info [Success]");
+                    AppendLogField("Samsung CSC / Knox", string.Format("{0} / {1} (OneUI: {2})", info.SamsungCsc, info.KnoxWarrantyBit, info.OneUiVersion));
+                AppendLogField("RAM / Storage", string.Format("{0} | {1}", info.RamTotal, info.DataStorageSummary));
+                AppendLogField("Battery", string.Format("{0} | {1} | {2}", info.BatteryLevel, info.BatteryStatus, info.BatteryTemp));
+                AppendLogField("Operation time", string.Format("{0:00}:{1:00}", sw.Elapsed.Minutes, sw.Elapsed.Seconds));
+                AppendLogField("Operation", "Finish 4.0");
             }
             catch (Exception ex) { AppendLog("#D32F2F", "Error: " + ex.Message); }
             EndOperation();
@@ -1827,7 +1851,8 @@ namespace OpenDFT
             {
                 _logBox.Document.Blocks.Clear();
                 _logHasOperations = true;
-                _logBox.Document.PageWidth = 680;
+                if (_logBox.ActualWidth > 40)
+                    _logBox.Document.PageWidth = _logBox.ActualWidth - 20;
             }
         }
 
@@ -1848,11 +1873,11 @@ namespace OpenDFT
             _logBox.ScrollToEnd();
         }
 
-        private void AppendLogRaw(string colorHex, string message)
+        private void AppendLogRaw(string colorHex, string message, bool bold = false)
         {
             EnsureLogOperationMode();
             var p = new Paragraph { Margin = new Thickness(0, 0, 0, 1) };
-            p.Inlines.Add(new Run(message) { Foreground = B(colorHex), FontWeight = colorHex == "#1B8A5A" || colorHex == ColBluePrimary ? FontWeights.SemiBold : FontWeights.Normal });
+            p.Inlines.Add(new Run(message) { Foreground = B(colorHex), FontWeight = (bold || colorHex == "#1B8A5A" || colorHex == ColBluePrimary) ? FontWeights.SemiBold : FontWeights.Normal });
             _logBox.Document.Blocks.Add(p);
             _logBox.ScrollToEnd();
         }
@@ -1861,8 +1886,8 @@ namespace OpenDFT
         {
             EnsureLogOperationMode();
             var p = new Paragraph { Margin = new Thickness(0, 0, 0, 1) };
-            p.Inlines.Add(new Run(string.Format("{0,-17}: ", key)) { Foreground = B("#333333"), FontWeight = FontWeights.SemiBold });
-            p.Inlines.Add(new Run(string.IsNullOrEmpty(val) ? "-" : val) { Foreground = B("#111111") });
+            p.Inlines.Add(new Run(key + ": ") { Foreground = B("#222222") });
+            p.Inlines.Add(new Run(string.IsNullOrEmpty(val) ? "-" : val) { Foreground = B("#1575B8") });
             _logBox.Document.Blocks.Add(p);
             _logBox.ScrollToEnd();
         }
@@ -1877,11 +1902,13 @@ namespace OpenDFT
             }
         }
 
-        private void StartOperationRaw(string msg)
+        private void StartOperationRaw(string msg, bool isHeader = false)
         {
             _isBusy = true;
             _progressBar.IsIndeterminate = true;
-            AppendLogRaw("#222222", msg);
+            _progressText.Foreground = B("#111111");
+            _progressText.Text = "Running...";
+            AppendLogRaw(isHeader ? "#1D6FA5" : "#222222", msg, bold: isHeader);
         }
 
         private void EndOperation()
@@ -1889,6 +1916,8 @@ namespace OpenDFT
             _isBusy = false;
             _progressBar.IsIndeterminate = false;
             _progressBar.Value = 100;
+            _progressText.Foreground = Brushes.White;
+            _progressText.Text = "100%";
         }
     }
 }

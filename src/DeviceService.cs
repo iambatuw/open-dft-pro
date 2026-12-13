@@ -251,9 +251,11 @@ namespace OpenDFT
             string market = FirstProp(props, new[] { "ro.product.marketname", "ro.product.vendor.marketname", "ro.product.odm.marketname" }, "-");
             string region = FirstProp(props, new[] { "ro.miui.region", "ro.boot.hwc", "ro.product.mod_device" }, "-");
             string flashLocked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
-            string lockedLabel = flashLocked == "1" ? "Locked (1)" : (flashLocked == "0" ? "Unlocked (0)" : flashLocked);
+            string lockedLabel = flashLocked == "1" ? "locked" : (flashLocked == "0" ? "unlocked" : flashLocked);
             string oneUiRaw = FirstProp(props, new[] { "ro.build.version.oneui" }, "");
             string oneUiLabel = string.IsNullOrEmpty(oneUiRaw) ? "-" : oneUiRaw;
+            string slotClean = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "").TrimStart('_');
+            if (string.IsNullOrEmpty(slotClean)) slotClean = "A-Only";
 
             return new DeviceDetailedInfo
             {
@@ -270,8 +272,8 @@ namespace OpenDFT
                 IncrementalVersion = FirstProp(props, new[] { "ro.build.version.incremental" }, "-"),
                 SecurityPatch = FirstProp(props, new[] { "ro.build.version.security_patch" }, "-"),
                 RegionSku = region,
-                Hardware = FirstProp(props, new[] { "ro.hardware", "ro.boot.hardware" }, "-"),
-                Board = FirstProp(props, new[] { "ro.board.platform", "ro.soc.model" }, "-"),
+                Hardware = FirstProp(props, new[] { "ro.hardware", "ro.boot.hardware" }, "-").ToUpperInvariant(),
+                Board = FirstProp(props, new[] { "ro.board.platform" }, "-").ToUpperInvariant(),
                 CpuAbi = FirstProp(props, new[] { "ro.product.cpu.abi" }, "-"),
                 Bootloader = FirstProp(props, new[] { "ro.bootloader" }, "-"),
                 FlashLocked = lockedLabel,
@@ -280,7 +282,7 @@ namespace OpenDFT
                 Baseband = OutputParsers.DeduplicateBaseband(FirstProp(props, new[] { "gsm.version.baseband" }, "-")),
                 SimState = FirstProp(props, new[] { "gsm.sim.state" }, "-"),
                 OperatorName = FirstProp(props, new[] { "gsm.operator.alpha", "gsm.sim.operator.alpha" }, "-").Trim(','),
-                AbSlot = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "A-Only"),
+                AbSlot = slotClean,
                 DynamicPartitions = FirstProp(props, new[] { "ro.boot.dynamic_partitions" }, "-"),
                 EncryptionState = FirstProp(props, new[] { "ro.crypto.state" }, "-"),
                 Selinux = !string.IsNullOrEmpty(seRes.Stdout) ? seRes.Stdout : "-",
@@ -294,11 +296,21 @@ namespace OpenDFT
                 BatteryHealth = bHealth,
                 BatteryVoltage = bVolt,
                 UsbConfig = FirstProp(props, new[] { "sys.usb.config", "persist.sys.usb.config" }, "-"),
-                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Root Present (su)" : "No Root (Stock)",
+                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Granted" : "Denied",
                 SamsungCsc = FirstProp(props, new[] { "ro.csc.sales_code", "ril.sales_code" }, "-"),
                 KnoxWarrantyBit = FirstProp(props, new[] { "ro.boot.warranty_bit", "ro.warranty_bit" }, "-"),
                 OneUiVersion = oneUiLabel,
-                KernelVersion = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim()
+                KernelVersion = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim(),
+                SocManufacturer = FirstProp(props, new[] { "ro.soc.manufacturer" }, "-"),
+                SocModel = FirstProp(props, new[] { "ro.soc.model" }, "-").ToUpperInvariant(),
+                HardwareInfo = FirstProp(props, new[] { "ro.boot.hardware.sku", "ro.boot.hwversion", "ro.boot.hwc" }, "-"),
+                BusinessVersion = FirstProp(props, new[] { "ro.product.mod_device", "ro.build.display.id" }, "-"),
+                TimeZone = FirstProp(props, new[] { "persist.sys.timezone" }, "-"),
+                FrpPst = FirstProp(props, new[] { "ro.frp.pst" }, "-"),
+                BtMac = FirstProp(props, new[] { "ro.boot.btmacaddr", "persist.vendor.service.bdroid.bdaddr" }, "-"),
+                WifiMac = FirstProp(props, new[] { "ro.boot.wifimacaddr", "vendor.wifimac" }, "-"),
+                CpuId = FirstProp(props, new[] { "ro.boot.cpuid" }, "-"),
+                BootSerialNo = FirstProp(props, new[] { "ro.boot.serialno", "ro.serialno" }, s)
             };
         }
 

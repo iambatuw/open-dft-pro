@@ -150,8 +150,8 @@ namespace OpenDFT.Tests
             // OutputParsers tests
             var adbList = OutputParsers.ParseAdbDevices(
                 "List of devices attached\n" +
-                "A51FB9C9               device product:shennong model:23116PN5BC device:shennong transport_id:1\n");
-            Assert(adbList.Count == 1 && adbList[0].Model == "23116PN5BC" && adbList[0].State == "device", "ParseAdbDevices parses model & state");
+                "21297202               device product:aurora_eea model:24030PN60G device:aurora transport_id:1\n");
+            Assert(adbList.Count == 1 && adbList[0].Model == "24030PN60G" && adbList[0].State == "device" && adbList[0].DisplayLabel == "24030PN60G[aurora_eea]:21297202", "ParseAdbDevices parses model, state & DFT DisplayLabel");
 
             var fbList = OutputParsers.ParseFastbootDevices("A51FB9C9\tfastboot\n");
             Assert(fbList.Count == 1 && fbList[0].Serial == "A51FB9C9", "ParseFastbootDevices parses serial");
