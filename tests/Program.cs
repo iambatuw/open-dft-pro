@@ -194,6 +194,14 @@ namespace OpenDFT.Tests
             var scatter = OutputParsers.ParseMtkScatterFile("- partition_index: SYS0\n  partition_name: preloader\n  file_name: preloader.bin\n  operation_type: BOOTLOADERS\n  partition_size: 0x40000\n");
             Assert(scatter.Count == 1 && scatter[0].PartitionName == "preloader" && scatter[0].FileName == "preloader.bin", "ParseMtkScatterFile parses scatter");
 
+            string sampleParcel =
+                "Result: Parcel(\n" +
+                "  0x00000000: 00000000 0000000f 00360038 00320031 '........8.6.1.2.'\n" +
+                "  0x00000010: 00340033 00360035 00380037 00300039 '3.4.5.6.7.8.9.0.'\n" +
+                "  0x00000020: 00320031 00000033                   '1.2.3...'        )";
+            Assert(OutputParsers.ParseBinderParcelString(sampleParcel) == "861234567890123", "ParseBinderParcelString decodes 15-digit IMEI");
+            Assert(OutputParsers.ParseBinderParcelString("Result: Parcel(00000000 SecurityException: requires READ_PRIVILEGED_PHONE_STATE)") == null, "ParseBinderParcelString handles SecurityException");
+
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
         }

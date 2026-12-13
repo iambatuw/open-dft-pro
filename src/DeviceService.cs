@@ -257,6 +257,9 @@ namespace OpenDFT
             string slotClean = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "").TrimStart('_');
             if (string.IsNullOrEmpty(slotClean)) slotClean = "A-Only";
 
+            string imei1, imei2;
+            ReadReadOnlyImeiViaAdb(s, props, suRes.Success && !string.IsNullOrEmpty(suRes.Stdout), out imei1, out imei2);
+
             return new DeviceDetailedInfo
             {
                 Serial = s,
@@ -310,8 +313,44 @@ namespace OpenDFT
                 BtMac = FirstProp(props, new[] { "ro.boot.btmacaddr", "persist.vendor.service.bdroid.bdaddr" }, "-"),
                 WifiMac = FirstProp(props, new[] { "ro.boot.wifimacaddr", "vendor.wifimac" }, "-"),
                 CpuId = FirstProp(props, new[] { "ro.boot.cpuid" }, "-"),
-                BootSerialNo = FirstProp(props, new[] { "ro.boot.serialno", "ro.serialno" }, s)
+                BootSerialNo = FirstProp(props, new[] { "ro.boot.serialno", "ro.serialno" }, s),
+                Imei1ReadOnly = imei1,
+                Imei2ReadOnly = imei2
             };
+        }
+
+        private void ReadReadOnlyImeiViaAdb(string serial, Dictionary<string, string> props, bool hasRoot, out string imei1, out string imei2)
+        {
+            imei1 = FirstProp(props, new[] { "persist.radio.imei", "ro.ril.oem.imei" }, "");
+            imei2 = FirstProp(props, new[] { "persist.radio.imei1", "ro.ril.oem.imei2" }, "");
+
+            if (string.IsNullOrEmpty(imei1))
+            {
+                var r1 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 4 i32 0 s16 com.android.shell" }, 4000);
+                imei1 = OutputParsers.ParseBinderParcelString(r1.Stdout) ?? "";
+                if (string.IsNullOrEmpty(imei1))
+                {
+                    var r1Alt = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 1 s16 com.android.shell" }, 4000);
+                    imei1 = OutputParsers.ParseBinderParcelString(r1Alt.Stdout) ?? "";
+                }
+            }
+
+            if (string.IsNullOrEmpty(imei2))
+            {
+                var r2 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 4 i32 1 s16 com.android.shell" }, 4000);
+                imei2 = OutputParsers.ParseBinderParcelString(r2.Stdout) ?? "";
+            }
+
+            if (string.IsNullOrEmpty(imei1) && hasRoot)
+            {
+                var rr1 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "su -c 'service call iphonesubinfo 4 i32 0 s16 com.android.shell'" }, 4000);
+                imei1 = OutputParsers.ParseBinderParcelString(rr1.Stdout) ?? "";
+                var rr2 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "su -c 'service call iphonesubinfo 4 i32 1 s16 com.android.shell'" }, 4000);
+                imei2 = OutputParsers.ParseBinderParcelString(rr2.Stdout) ?? "";
+            }
+
+            if (string.IsNullOrEmpty(imei1)) imei1 = "Protected (Needs Diag Port / Security Debugging)";
+            if (string.IsNullOrEmpty(imei2)) imei2 = "Protected (Needs Diag Port / Security Debugging)";
         }
 
         private static string FirstProp(Dictionary<string, string> props, string[] keys, string fallback)
@@ -471,6 +510,8 @@ namespace OpenDFT
             var parsedTel = OutputParsers.ParseTelephonyRegistry(telRes.Stdout);
 
             var sb = new StringBuilder();
+            sb.AppendLine("IMEI 1           : " + info.Imei1ReadOnly);
+            sb.AppendLine("IMEI 2           : " + info.Imei2ReadOnly);
             sb.AppendLine("Baseband         : " + info.Baseband);
             sb.AppendLine("SIM State        : " + info.SimState);
             sb.AppendLine("Operator         : " + (string.IsNullOrEmpty(info.OperatorName) ? "-" : info.OperatorName));

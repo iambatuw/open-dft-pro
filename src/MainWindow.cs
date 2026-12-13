@@ -487,8 +487,8 @@ namespace OpenDFT
             var leftStack = new StackPanel();
             leftStack.Children.Add(new TextBlock
             {
-                Text = "Read-only Radio, Baseband & NV verification. Arbitrary IMEI overwriting is excluded.",
-                Foreground = B("#D32F2F"),
+                Text = "Read-only Radio, Baseband & IMEI status inspector.",
+                Foreground = B("#444444"),
                 FontSize = 10.5,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
@@ -497,14 +497,14 @@ namespace OpenDFT
             _qcomProtoCombo = new ComboBox { Height = 23, Margin = new Thickness(0, 0, 0, 6), FontSize = 11 };
             _qcomProtoCombo.Items.Add("QCOM Diag (Read-Only)");
             _qcomProtoCombo.Items.Add("ADB Radio / Baseband");
-            _qcomProtoCombo.Items.Add("Fastboot getvar Audit");
-            _qcomProtoCombo.Items.Add("WMI COM / USB Port Info");
+            _qcomProtoCombo.Items.Add("Fastboot getvar");
+            _qcomProtoCombo.Items.Add("WMI COM / USB Port");
             _qcomProtoCombo.SelectedIndex = 0;
             leftStack.Children.Add(_qcomProtoCombo);
 
-            leftStack.Children.Add(CreateReadonlyRowBox("IMEI Change: Excluded (Safety Policy)"));
+            leftStack.Children.Add(CreateReadonlyRowBox("IMEI Read: ADB Security Settings / Diag"));
             leftStack.Children.Add(CreateReadonlyRowBox("DIAG Port: Auto-Detect via WMI"));
-            leftStack.Children.Add(CreateReadonlyRowBox("SIM / Modem: Clean Parsed Output"));
+            leftStack.Children.Add(CreateReadonlyRowBox("SIM / Modem: Parsed Telephony"));
 
             var diagBtn = new Button { Content = "Read Modem / Diag [Check]", Height = 26, Margin = new Thickness(0, 4, 0, 0), Style = StyleGray, FontSize = 11 };
             diagBtn.Click += async (s, e) => await ReadRadioDiagAsync();
@@ -544,10 +544,10 @@ namespace OpenDFT
             var gbTwrp = CreateDftGroupBox("TWRP Mode / Root & Backup");
             gbTwrp.Margin = new Thickness(0, 6, 0, 0);
             var g2 = CreateTwoColumnBlueGrid();
-            AddGridBtn(g2, 0, 0, "Temp Root Suitability", async () => await RunTempRootAnalysisAsync());
+            AddGridBtn(g2, 0, 0, "GKI & Boot Check", async () => await RunTempRootAnalysisAsync());
             AddGridBtn(g2, 0, 1, "# Root Device", () => { _activeSubTab = "Make Root"; RebuildSubTabs(); RenderRightWorkspace(); });
             AddGridBtn(g2, 1, 0, "Temp Boot Image (RAM)", async () => await BrowseAndTempBootImgAsync());
-            AddGridBtn(g2, 1, 1, "Backup Device Snapshot", async () => await ExportDiagnosticSnapshotAsync());
+            AddGridBtn(g2, 1, 1, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync());
             AddGridBtn(g2, 2, 0, "Bootloader & AVB Check", async () => await ReadBootloaderAndAvbAsync());
             AddGridBtn(g2, 2, 1, "Read Info [Fastboot]", async () => await ReadFullFastbootAsync());
             gbTwrp.Content = g2;
@@ -1541,6 +1541,8 @@ namespace OpenDFT
                 AppendLogField("Bootloader state", info.FlashLocked);
                 AppendLogField("Crypto State", info.EncryptionState);
                 AppendLogField("Activated slot", info.AbSlot);
+                AppendLogField("IMEI 1", info.Imei1ReadOnly);
+                AppendLogField("IMEI 2", info.Imei2ReadOnly);
                 AppendLogField("Modem", info.Baseband);
                 AppendLogField("SIM / Operator", string.Format("{0} ({1})", info.SimState, info.OperatorName));
                 if (info.SamsungCsc != "-" || info.KnoxWarrantyBit != "-")

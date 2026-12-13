@@ -154,6 +154,8 @@ namespace OpenDFT
         public string WifiMac { get; set; }
         public string CpuId { get; set; }
         public string BootSerialNo { get; set; }
+        public string Imei1ReadOnly { get; set; }
+        public string Imei2ReadOnly { get; set; }
     }
 
     public sealed class FastbootInfo

@@ -104,6 +104,34 @@ namespace OpenDFT
             return string.Join(" | ", parts);
         }
 
+        public static string ParseBinderParcelString(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return null;
+            if (output.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                output.IndexOf("SecurityException", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                output.IndexOf("requires", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return null;
+            }
+
+            // Android `service call` outputs lines like:
+            //   0x00000000: 00000000 0000000f 00350038 00320031 '........8.5.1.2.'
+            var sb = new System.Text.StringBuilder();
+            var matches = Regex.Matches(output, @"'([^']*)'");
+            foreach (Match m in matches)
+            {
+                sb.Append(m.Groups[1].Value);
+            }
+            string raw = sb.ToString().Replace(".", "").Trim();
+            var digits = new System.Text.StringBuilder();
+            foreach (char ch in raw)
+            {
+                if (char.IsDigit(ch)) digits.Append(ch);
+            }
+            string s = digits.ToString();
+            return s.Length >= 14 ? s : null;
+        }
+
         public static List<string> ParseTelephonyRegistry(string dumpsysOutput)
         {
             var summary = new List<string>();
