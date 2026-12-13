@@ -19,9 +19,9 @@
 
 ---
 
-## Yasal Uyarı (IMEI / Baseband)
+## Not (Baseband / IMEI)
 
-**5809 Sayılı Elektronik Haberleşme Kanunu** ve ilgili uluslararası mevzuat gereği IMEI değiştirme, klonlama veya yazma işlemleri yasa dışıdır. **OpenDFT** hiçbir şekilde IMEI yazma/değiştirme özelliği içermez; `Baseband / IMEI (Yasal)` sekmesi yalnızca cihazın baseband/modem sağlığını **salt okunur** olarak denetler.
+IMEI ve şebeke kimliği işlemleri ülkeden ülkeye farklı yasal düzenlemelere tabidir. **OpenDFT** yalnızca salt okunur Baseband/Modem tanılama ve güvenli ADB/Fastboot servis işlemleri sunar.
 
 ---
 

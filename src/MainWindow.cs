@@ -610,7 +610,7 @@ namespace OpenDFT
             {
                 AddSubTabButton(0, "ADB / Fastboot Service");
                 AddSubTabButton(1, "Flasher / A-B Slot");
-                AddSubTabButton(2, "Baseband / IMEI (Yasal)");
+                AddSubTabButton(2, "Baseband / IMEI");
 
                 if (_activeSubTab == 0) RenderServiceView();
                 else if (_activeSubTab == 1) RenderFlasherView();
@@ -800,20 +800,20 @@ namespace OpenDFT
         private void RenderLegalImeiView()
         {
             var stack = new StackPanel();
-            stack.Children.Add(SectionTitle("Baseband & IMEI Durumu (Salt Okunur / Yasal Uyarı)"));
+            stack.Children.Add(SectionTitle("Baseband & IMEI Durumu (Salt Okunur)"));
 
             var warnCard = new Border
             {
-                Background = B("#2A1B1E"),
-                BorderBrush = B("#991B1B"),
+                Background = B("#1E293B"),
+                BorderBrush = B("#334155"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(12),
                 Margin = new Thickness(0, 0, 0, 14),
                 Child = new TextBlock
                 {
-                    Text = "YASAL UYARI (5809 Sayılı Kanun): Türkiye Cumhuriyeti ve pek çok ülkede IMEI değiştirme / klonlama / yazma işlemi kesinlikle yasaktır. OpenDFT, açık kaynaklı ve yasal bir servis aracı olarak IMEI yazma özelliği içermez; yalnızca Baseband / Modem sağlığını salt okunur olarak denetlemenizi sağlar.",
-                    Foreground = B("#FECACA"),
+                    Text = "Not: IMEI ve şebeke kimliği düzenlemeleri ülkeden ülkeye farklı yasal düzenlemelere tabidir. OpenDFT bu bölümde yalnızca cihazın Baseband / Modem durumunu salt okunur olarak kontrol eder.",
+                    Foreground = B("#CBD5E1"),
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap
                 }
