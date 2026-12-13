@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  AppWindow,
   BatteryCharging,
   Camera,
   CheckCircle2,
-  Cpu,
   Download,
   FileArchive,
   HardDrive,
@@ -45,16 +43,16 @@ import type { DiagnosticPreset } from '../electron/deviceService';
 import type { SafeActionRequest } from '../electron/safety';
 import { ConfirmModal } from './components/ConfirmModal';
 
-const TABS: { id: BrandTabId; label: string }[] = [
-  { id: 'adb-general', label: 'ADB / General' },
-  { id: 'xiaomi', label: 'Xiaomi' },
-  { id: 'samsung', label: 'Samsung' },
-  { id: 'mediatek', label: 'MediaTek' },
-  { id: 'qualcomm', label: 'Qualcomm EDL' },
-  { id: 'unisoc', label: 'Unisoc' },
-  { id: 'apps-bloat', label: 'Apps & Bloat' },
-  { id: 'partitions', label: 'Partitions' },
-  { id: 'ports-drivers', label: 'Ports & USB' },
+const BRAND_TABS: { id: BrandTabId; label: string; badge?: string }[] = [
+  { id: 'xiaomi', label: 'Xiaomi', badge: 'MI/FB' },
+  { id: 'samsung', label: 'Samsung', badge: 'ADB/DL' },
+  { id: 'mediatek', label: 'MediaTek', badge: 'BROM' },
+  { id: 'qualcomm', label: 'Qualcomm', badge: '9008' },
+  { id: 'unisoc', label: 'Unisoc', badge: 'SPD' },
+  { id: 'adb-general', label: 'Android / ADB', badge: 'GEN' },
+  { id: 'apps-bloat', label: 'App Manager', badge: 'PKG' },
+  { id: 'partitions', label: 'Partitions', badge: 'PART' },
+  { id: 'ports-drivers', label: 'Ports / USB', badge: 'COM' },
 ];
 
 function nowTime(): string {
@@ -64,10 +62,12 @@ function nowTime(): string {
 export default function App() {
   const api = window.dftApi;
 
-  const [activeTab, setActiveTab] = useState<BrandTabId>('adb-general');
+  const [activeTab, setActiveTab] = useState<BrandTabId>('xiaomi');
+  const [xiaomiSubTab, setXiaomiSubTab] = useState<'adb-fb' | 'flash-slot'>('adb-fb');
   const [dryRun, setDryRun] = useState<boolean>(true);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
   const [maskSerial, setMaskSerial] = useState<boolean>(false);
+  const [progress, setProgress] = useState<number>(0);
 
   const [tools, setTools] = useState<ToolAvailability>({
     adbPath: null,
@@ -105,14 +105,14 @@ export default function App() {
       id: 'init-1',
       timestamp: nowTime(),
       level: 'INFO',
-      source: 'SYSTEM',
-      message: 'OpenDFT Pro initialized. Safe Dry-Run Mode is ENABLED by default.',
+      source: 'DFT-CORE',
+      message: 'OpenDFT Pro v1.0.0 ready. Safe Dry-Run Mode: ENABLED.',
     },
   ]);
 
   const addLog = useCallback((level: LogEntry['level'], source: string, message: string) => {
     setLogs((prev) => [
-      ...prev.slice(-249),
+      ...prev.slice(-299),
       {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         timestamp: nowTime(),
@@ -147,25 +147,20 @@ export default function App() {
         setSelectedFastbootSerial('');
       }
     } catch (err) {
-      addLog('ERR', 'SCAN', `Device scan error: ${(err as Error).message}`);
+      addLog('ERR', 'SCAN', `Scan error: ${(err as Error).message}`);
     }
   }, [api, addLog, selectedAdbSerial, selectedFastbootSerial]);
 
   useEffect(() => {
     if (!api) {
-      addLog('WARN', 'BRIDGE', 'Electron IPC bridge not detected (running in browser preview).');
+      addLog('WARN', 'IPC', 'Electron bridge unavailable.');
       return;
     }
     api.getToolsStatus().then((status) => {
       setTools(status);
-      if (status.adbPath) {
-        addLog('OK', 'ENGINE', `ADB ready: ${status.adbVersion}`);
-      } else {
-        addLog('WARN', 'ENGINE', 'ADB binary not found in SDK Platform-Tools or PATH.');
-      }
-      if (status.fastbootPath) {
-        addLog('OK', 'ENGINE', `Fastboot ready: ${status.fastbootVersion}`);
-      }
+      if (status.adbPath) addLog('OK', 'SDK', `ADB: ${status.adbVersion}`);
+      else addLog('WARN', 'SDK', 'ADB not found.');
+      if (status.fastbootPath) addLog('OK', 'SDK', `Fastboot: ${status.fastbootVersion}`);
     });
     refreshDevices();
   }, [api, addLog, refreshDevices]);
@@ -192,104 +187,126 @@ export default function App() {
     if (!api) return;
     setPendingAction(null);
     setBusy(true);
+    setProgress(35);
     addLog('CMD', preview.binary.toUpperCase(), preview.displayCommand);
     try {
       const res = await api.executeAction(req, dryRun);
+      setProgress(100);
       if (res.ok) {
         addLog(
           res.dryRun ? 'INFO' : 'OK',
           preview.binary.toUpperCase(),
-          `${res.stdout.trim() || 'Completed'} (${res.durationMs}ms)`
+          `${res.stdout.trim() || 'Operation completed'} (${res.durationMs}ms)`
         );
       } else {
-        addLog(
-          'ERR',
-          preview.binary.toUpperCase(),
-          res.error || res.stderr || 'Operation failed'
-        );
+        addLog('ERR', preview.binary.toUpperCase(), res.error || res.stderr || 'Operation failed');
       }
       await refreshDevices();
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 1200);
     }
   };
 
   const handleReadAdbInfo = async () => {
     if (!api || !selectedAdbSerial) {
-      addLog('WARN', 'ADB', 'No authorized ADB device selected.');
+      addLog('WARN', 'ADB', 'Select an authorized ADB device first.');
       return;
     }
     setBusy(true);
-    addLog('CMD', 'ADB', `adb -s ${selectedAdbSerial} shell getprop & dumpsys battery`);
+    setProgress(40);
+    addLog('CMD', 'ADB', `Reading device properties & battery (${selectedAdbSerial})...`);
     try {
       const info = await api.readDeviceInfo(selectedAdbSerial);
       setDeviceInfo(info);
-      addLog('OK', 'ADB', `Read info: ${info.brand} ${info.model} (Android ${info.androidVersion})`);
+      setProgress(100);
+      addLog(
+        'OK',
+        'INFO',
+        `Brand: ${info.brand} | Model: ${info.model} | Android: ${info.androidVersion} | Patch: ${info.securityPatch}`
+      );
     } catch (err) {
       addLog('ERR', 'ADB', (err as Error).message);
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 1000);
     }
   };
 
   const handleReadFastbootInfo = async () => {
     if (!api || !selectedFastbootSerial) {
-      addLog('WARN', 'FASTBOOT', 'No Fastboot device selected.');
+      addLog('WARN', 'FASTBOOT', 'Select a Fastboot device first.');
       return;
     }
     setBusy(true);
+    setProgress(45);
     addLog('CMD', 'FASTBOOT', `fastboot -s ${selectedFastbootSerial} getvar all`);
     try {
       const info = await api.readFastbootInfo(selectedFastbootSerial);
       setFastbootInfo(info);
-      addLog('OK', 'FASTBOOT', `Product: ${info.product}, Unlocked: ${info.unlocked}, Slot: ${info.currentSlot}`);
+      setProgress(100);
+      addLog(
+        'OK',
+        'FASTBOOT',
+        `Product: ${info.product} | Unlocked: ${info.unlocked} | Slot: ${info.currentSlot} | ARB: ${info.antiRollback ?? 'N/A'}`
+      );
     } catch (err) {
       addLog('ERR', 'FASTBOOT', (err as Error).message);
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 1000);
     }
   };
 
   const handleLoadPartitions = async () => {
     if (!api || !selectedAdbSerial) {
-      addLog('WARN', 'ADB', 'Select an ADB device first.');
+      addLog('WARN', 'PART', 'Select an ADB device first.');
       return;
     }
     setBusy(true);
+    setProgress(50);
     try {
       const list = await api.listPartitions(selectedAdbSerial);
       setPartitions(list);
-      addLog('OK', 'PARTITIONS', `Loaded ${list.length} mounted partitions (read-only).`);
+      setProgress(100);
+      addLog('OK', 'PART', `Mounted partitions loaded: ${list.length}`);
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 800);
     }
   };
 
   const handleLoadPackages = async () => {
     if (!api || !selectedAdbSerial) {
-      addLog('WARN', 'ADB', 'Select an ADB device first.');
+      addLog('WARN', 'PKG', 'Select an ADB device first.');
       return;
     }
     setBusy(true);
-    addLog('CMD', 'ADB', `adb -s ${selectedAdbSerial} shell pm list packages`);
+    setProgress(50);
+    addLog('CMD', 'PKG', 'pm list packages (all / system / disabled)');
     try {
       const list = await api.listPackages(selectedAdbSerial);
       setPackages(list);
-      addLog('OK', 'PACKAGES', `Loaded ${list.length} packages.`);
+      setProgress(100);
+      addLog('OK', 'PKG', `Packages loaded: ${list.length}`);
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 800);
     }
   };
 
   const handleScreenshot = async () => {
     if (!api || !selectedAdbSerial) return;
     setBusy(true);
+    setProgress(60);
     try {
       const res = await api.captureScreenshot(selectedAdbSerial);
-      if (res.ok) addLog('OK', 'SCREENSHOT', `Saved to ${res.filePath}`);
-      else addLog('ERR', 'SCREENSHOT', res.error ?? 'Failed');
+      setProgress(100);
+      if (res.ok) addLog('OK', 'CAPTURE', `Saved: ${res.filePath}`);
+      else addLog('ERR', 'CAPTURE', res.error ?? 'Failed');
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 800);
     }
   };
 
@@ -299,17 +316,20 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setProgress(50);
     try {
       const res = await api.runDiagnostic(selectedAdbSerial, preset);
       addLog('CMD', 'DIAG', res.command);
+      setProgress(100);
       if (res.ok) {
-        const lines = res.stdout.trim().split(/\r?\n/).slice(0, 18).join('\n');
+        const lines = res.stdout.trim().split(/\r?\n/).slice(0, 16).join('\n');
         addLog('OK', 'DIAG', lines || '(empty output)');
       } else {
         addLog('ERR', 'DIAG', res.error || res.stderr || 'Failed');
       }
     } finally {
       setBusy(false);
+      setTimeout(() => setProgress(0), 800);
     }
   };
 
@@ -343,57 +363,42 @@ export default function App() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#070b12' }}>
-      {/* TOP TITLEBAR */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#12151c' }}>
+      {/* TOP WINDOW TITLEBAR */}
       <header
         className="drag-region"
         style={{
-          height: 42,
-          background: 'linear-gradient(90deg, #0b1220 0%, #0f192b 50%, #0b1220 100%)',
-          borderBottom: '1px solid #1e293b',
+          height: 36,
+          background: '#0d1017',
+          borderBottom: '1px solid #262d3b',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '0 10px',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 4,
-              background: 'linear-gradient(135deg, #0ea5e9, #0284c7)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 800,
-              fontSize: 12,
-              color: '#fff',
-            }}
-          >
-            DF
-          </div>
-          <span style={{ fontWeight: 800, fontSize: 14, letterSpacing: '0.04em', color: '#f8fafc' }}>
-            OPEN<span style={{ color: '#38bdf8' }}>DFT</span> PRO
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span
             style={{
-              fontSize: 10,
+              background: '#0078d4',
+              color: '#fff',
+              fontWeight: 800,
+              fontSize: 11,
               padding: '2px 6px',
-              borderRadius: 3,
-              background: '#0f2942',
-              border: '1px solid #0284c7',
-              color: '#7dd3fc',
-              fontWeight: 700,
+              borderRadius: 2,
+              letterSpacing: '0.05em',
             }}
           >
-            v1.0.0 SAFE SUITE
+            DFT
           </span>
+          <span style={{ fontWeight: 700, fontSize: 13, color: '#f1f5f9' }}>
+            OpenDFT <span style={{ color: '#00c2ff' }}>PRO</span>
+          </span>
+          <span style={{ fontSize: 11, color: '#687385' }}>v1.0.0 • Clean Safe Edition</span>
         </div>
 
-        <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             onClick={() => {
               const next = !dryRun;
@@ -401,439 +406,261 @@ export default function App() {
               addLog(
                 next ? 'INFO' : 'WARN',
                 'SAFETY',
-                next
-                  ? 'Safe Dry-Run Mode ENABLED. Actions will be simulated.'
-                  : 'LIVE DEVICE MODE ENABLED. Confirmed commands will execute on connected hardware.'
+                next ? 'Safe Dry-Run Mode ENABLED.' : 'LIVE DEVICE MODE ENABLED.'
               );
             }}
             className={dryRun ? 'dft-btn dft-btn-emerald' : 'dft-btn dft-btn-amber'}
-            style={{ padding: '4px 10px', fontSize: 11 }}
-            title="Toggle between Dry-Run simulation and Live hardware execution"
+            style={{ padding: '3px 9px', fontSize: 11 }}
           >
-            {dryRun ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
-            {dryRun ? 'SAFE DRY-RUN: ON' : 'LIVE DEVICE MODE'}
+            {dryRun ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
+            {dryRun ? 'DRY-RUN: ON' : 'LIVE MODE'}
           </button>
 
           <button
             onClick={() => setMaskSerial((v) => !v)}
             className="dft-btn"
-            style={{ padding: '4px 8px', fontSize: 11 }}
-            title="Hide/Show device serial numbers"
+            style={{ padding: '3px 8px', fontSize: 11 }}
           >
-            {maskSerial ? 'Serials: Hidden' : 'Serials: Visible'}
+            {maskSerial ? 'Serial: Masked' : 'Serial: Full'}
           </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 4 }}>
             <button
               className="dft-btn"
-              style={{ padding: '4px 7px', border: 'none', background: 'transparent' }}
+              style={{ padding: '3px 7px', border: 'none', background: 'transparent' }}
               onClick={() => api?.windowControl('minimize')}
               aria-label="Minimize"
             >
-              <Minus size={14} />
+              <Minus size={13} />
             </button>
             <button
               className="dft-btn"
-              style={{ padding: '4px 7px', border: 'none', background: 'transparent' }}
+              style={{ padding: '3px 7px', border: 'none', background: 'transparent' }}
               onClick={() => api?.windowControl('maximize')}
               aria-label="Maximize"
             >
-              <Square size={12} />
+              <Square size={11} />
             </button>
             <button
               className="dft-btn"
-              style={{ padding: '4px 7px', border: 'none', background: 'transparent', color: '#f87171' }}
+              style={{ padding: '3px 7px', border: 'none', background: 'transparent', color: '#ea3943' }}
               onClick={() => api?.windowControl('close')}
               aria-label="Close"
             >
-              <X size={14} />
+              <X size={13} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* BRAND / MODULE TAB STRIP */}
+      {/* DFT PRO TOP BRAND RIBBON */}
       <nav
         style={{
           display: 'flex',
-          alignItems: 'center',
-          gap: 4,
-          padding: '6px 12px',
-          background: '#0b111c',
-          borderBottom: '1px solid #1e293b',
+          alignItems: 'stretch',
+          background: '#161a23',
+          borderBottom: '1px solid #2b3240',
+          padding: '0 8px',
+          gap: 2,
           overflowX: 'auto',
           flexShrink: 0,
         }}
       >
-        {TABS.map((tab) => {
+        {BRAND_TABS.map((tab) => {
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               style={{
-                padding: '6px 12px',
-                borderRadius: 4,
-                border: active ? '1px solid #0ea5e9' : '1px solid transparent',
-                background: active ? 'linear-gradient(180deg, #0c2d48 0%, #091e32 100%)' : 'transparent',
-                color: active ? '#38bdf8' : '#94a3b8',
-                fontWeight: active ? 700 : 600,
-                fontSize: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '7px 14px',
+                border: 'none',
+                borderBottom: active ? '2px solid #00a8ff' : '2px solid transparent',
+                background: active ? '#1e2533' : 'transparent',
+                color: active ? '#ffffff' : '#9aa5b5',
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
+                minWidth: 84,
+                gap: 2,
               }}
             >
-              {tab.label}
+              <span style={{ fontSize: 12, fontWeight: active ? 700 : 600 }}>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  style={{
+                    fontSize: 9.5,
+                    color: active ? '#00c2ff' : '#687385',
+                    fontWeight: 700,
+                    letterSpacing: '0.05em',
+                  }}
+                >
+                  {tab.badge}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
-      {/* MAIN WORKSPACE */}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {/* LEFT SIDEBAR: DEVICES & PORTS */}
-        <aside
+      {/* DEVICE / PORT SELECTOR BAR */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '6px 10px',
+          background: '#141821',
+          borderBottom: '1px solid #2b3240',
+          flexWrap: 'wrap',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Smartphone size={13} color="#00c2ff" />
+          <span style={{ color: '#9aa5b5', fontWeight: 600 }}>ADB:</span>
+          <select
+            className="dft-input"
+            style={{ minWidth: 190 }}
+            value={selectedAdbSerial}
+            onChange={(e) => setSelectedAdbSerial(e.target.value)}
+          >
+            {adbDevices.length === 0 ? (
+              <option value="">-- No ADB Device --</option>
+            ) : (
+              adbDevices.map((d) => (
+                <option key={d.serial} value={d.serial}>
+                  {formatSerial(d.serial)} ({d.state}) {d.model ? `- ${d.model}` : ''}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Wrench size={13} color="#f59e0b" />
+          <span style={{ color: '#9aa5b5', fontWeight: 600 }}>Fastboot:</span>
+          <select
+            className="dft-input"
+            style={{ minWidth: 165 }}
+            value={selectedFastbootSerial}
+            onChange={(e) => setSelectedFastbootSerial(e.target.value)}
+          >
+            {fastbootDevices.length === 0 ? (
+              <option value="">-- No Fastboot --</option>
+            ) : (
+              fastbootDevices.map((d) => (
+                <option key={d.serial} value={d.serial}>
+                  {formatSerial(d.serial)} ({d.mode})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Usb size={13} color="#16c784" />
+          <span style={{ color: '#9aa5b5', fontWeight: 600 }}>COM/USB:</span>
+          <span className="mono" style={{ color: '#e6ebf2', fontSize: 11 }}>
+            {comPorts.length > 0 ? `${comPorts[0].port} (${comPorts[0].chipHint})` : 'None'}
+          </span>
+        </div>
+
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#9aa5b5', cursor: 'pointer' }}>
+            <input type="checkbox" checked={autoPoll} onChange={(e) => setAutoPoll(e.target.checked)} />
+            Auto-Scan
+          </label>
+          <button className="dft-btn" style={{ padding: '4px 10px' }} onClick={refreshDevices}>
+            <RefreshCw size={12} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN 2-COLUMN DFT PRO SPLIT: LEFT OPERATIONS (58%) + RIGHT LOG CONSOLE (42%) */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        {/* LEFT OPERATION WORKSPACE */}
+        <div
           style={{
-            width: 270,
-            background: '#0a0f19',
-            borderRight: '1px solid #1e293b',
+            flex: '0 0 58%',
+            padding: 10,
+            overflowY: 'auto',
+            borderRight: '1px solid #2b3240',
             display: 'flex',
             flexDirection: 'column',
-            padding: 10,
             gap: 10,
-            overflowY: 'auto',
-            flexShrink: 0,
           }}
         >
-          {/* Engine Status */}
-          <div className="dft-card">
-            <div className="dft-card-header">
-              <span>SDK Engine</span>
-              <button
-                onClick={refreshDevices}
-                style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer' }}
-                title="Refresh devices & ports"
-              >
-                <RefreshCw size={13} />
-              </button>
-            </div>
-            <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: '#94a3b8' }}>ADB Binary</span>
-                <span style={{ color: tools.adbPath ? '#34d399' : '#f87171', fontWeight: 700 }}>
-                  {tools.adbPath ? 'READY' : 'MISSING'}
-                </span>
+          {/* XIAOMI TAB */}
+          {activeTab === 'xiaomi' && (
+            <>
+              <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #2b3240', paddingBottom: 6 }}>
+                <button
+                  className={xiaomiSubTab === 'adb-fb' ? 'dft-btn dft-btn-primary' : 'dft-btn'}
+                  onClick={() => setXiaomiSubTab('adb-fb')}
+                >
+                  ADB / Fastboot Service
+                </button>
+                <button
+                  className={xiaomiSubTab === 'flash-slot' ? 'dft-btn dft-btn-primary' : 'dft-btn'}
+                  onClick={() => setXiaomiSubTab('flash-slot')}
+                >
+                  Flasher / A-B Slot
+                </button>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: '#94a3b8' }}>Fastboot Binary</span>
-                <span style={{ color: tools.fastbootPath ? '#34d399' : '#f87171', fontWeight: 700 }}>
-                  {tools.fastbootPath ? 'READY' : 'MISSING'}
-                </span>
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, color: '#94a3b8', cursor: 'pointer' }}>
-                <input type="checkbox" checked={autoPoll} onChange={(e) => setAutoPoll(e.target.checked)} />
-                Auto-scan USB & Ports (3.5s)
-              </label>
-            </div>
-          </div>
 
-          {/* ADB Devices */}
-          <div className="dft-card">
-            <div className="dft-card-header">
-              <span>ADB Devices ({adbDevices.length})</span>
-              <Smartphone size={13} />
-            </div>
-            <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {adbDevices.length === 0 ? (
-                <div style={{ color: '#64748b', fontSize: 11, padding: 4 }}>
-                  No ADB device detected. Enable USB Debugging on phone.
-                </div>
-              ) : (
-                adbDevices.map((d) => {
-                  const selected = d.serial === selectedAdbSerial;
-                  return (
-                    <button
-                      key={d.serial}
-                      onClick={() => setSelectedAdbSerial(d.serial)}
-                      style={{
-                        textAlign: 'left',
-                        padding: 8,
-                        borderRadius: 4,
-                        border: selected ? '1px solid #0ea5e9' : '1px solid #1e293b',
-                        background: selected ? '#0d2238' : '#0d131f',
-                        color: '#e2e8f0',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
-                          {formatSerial(d.serial)}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            padding: '1px 5px',
-                            borderRadius: 3,
-                            background: d.state === 'device' ? '#064e3b' : '#78350f',
-                            color: d.state === 'device' ? '#6ee7b7' : '#fcd34d',
-                          }}
-                        >
-                          {d.state}
-                        </span>
-                      </div>
-                      {d.model && (
-                        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{d.model}</div>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Fastboot Devices */}
-          <div className="dft-card">
-            <div className="dft-card-header">
-              <span>Fastboot ({fastbootDevices.length})</span>
-              <Wrench size={13} />
-            </div>
-            <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {fastbootDevices.length === 0 ? (
-                <div style={{ color: '#64748b', fontSize: 11, padding: 4 }}>No Fastboot device connected.</div>
-              ) : (
-                fastbootDevices.map((d) => (
-                  <button
-                    key={d.serial}
-                    onClick={() => setSelectedFastbootSerial(d.serial)}
-                    style={{
-                      textAlign: 'left',
-                      padding: 8,
-                      borderRadius: 4,
-                      border: d.serial === selectedFastbootSerial ? '1px solid #f59e0b' : '1px solid #1e293b',
-                      background: d.serial === selectedFastbootSerial ? '#271a07' : '#0d131f',
-                      color: '#e2e8f0',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <div className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
-                      {formatSerial(d.serial)}
-                    </div>
-                    <div style={{ fontSize: 10, color: '#fbbf24' }}>{d.mode}</div>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* COM / USB Ports Mini */}
-          <div className="dft-card">
-            <div className="dft-card-header">
-              <span>COM / USB Ports ({comPorts.length})</span>
-              <Usb size={13} />
-            </div>
-            <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {comPorts.length === 0 ? (
-                <div style={{ color: '#64748b', fontSize: 11, padding: 4 }}>No diagnostic COM ports active.</div>
-              ) : (
-                comPorts.slice(0, 6).map((p, i) => (
-                  <div
-                    key={`${p.port}-${i}`}
-                    style={{
-                      padding: 6,
-                      borderRadius: 4,
-                      background: '#0d131f',
-                      border: '1px solid #1e293b',
-                      fontSize: 11,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                      <span style={{ color: '#38bdf8' }}>{p.port}</span>
-                      <span style={{ color: '#94a3b8', fontSize: 10 }}>{p.chipHint}</span>
-                    </div>
-                    <div style={{ color: '#cbd5e1', fontSize: 10, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {p.name}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </aside>
-
-        {/* CENTER CONTENT + BOTTOM CONSOLE */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <main style={{ flex: 1, padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* TAB: ADB / GENERAL */}
-            {(activeTab === 'adb-general' || activeTab === 'samsung') && (
-              <>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>{activeTab === 'samsung' ? 'Samsung / ADB Diagnostics' : 'ADB Service Operations'}</span>
-                      <Activity size={14} />
-                    </div>
-                    <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {xiaomiSubTab === 'adb-fb' ? (
+                <>
+                  <div className="dft-group">
+                    <span className="dft-group-title">ADB / MIUI / HyperOS Service</span>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
                       <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleReadAdbInfo}>
-                        <Info size={14} /> Read Device Info
+                        <Info size={13} /> Read Info (ADB)
                       </button>
                       <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={handleScreenshot}>
-                        <Camera size={14} /> Screenshot
-                      </button>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={handleInstallApk}>
-                        <Package size={14} /> Install APK
+                        <Camera size={13} /> Screenshot
                       </button>
                       <button className="dft-btn dft-btn-amber" disabled={!selectedAdbSerial || busy} onClick={handleSideloadZip}>
-                        <FileArchive size={14} /> Sideload OTA ZIP
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>Reboot & Mode Switch</span>
-                      <Power size={14} />
-                    </div>
-                    <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <button
-                        className="dft-btn"
-                        disabled={!selectedAdbSerial || busy}
-                        onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'normal' })}
-                      >
-                        <RotateCcw size={13} /> Reboot Normal
+                        <FileArchive size={13} /> Sideload OTA ZIP
                       </button>
                       <button
                         className="dft-btn"
                         disabled={!selectedAdbSerial || busy}
                         onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'recovery' })}
                       >
-                        Recovery
+                        Reboot Recovery
                       </button>
                       <button
                         className="dft-btn"
                         disabled={!selectedAdbSerial || busy}
                         onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'bootloader' })}
                       >
-                        Bootloader
+                        Reboot Fastboot
                       </button>
-                      {activeTab === 'samsung' ? (
-                        <button
-                          className="dft-btn dft-btn-amber"
-                          disabled={!selectedAdbSerial || busy}
-                          onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'bootloader' })}
-                        >
-                          Download Mode (Odin)
-                        </button>
-                      ) : (
-                        <button
-                          className="dft-btn dft-btn-amber"
-                          disabled={!selectedAdbSerial || busy}
-                          onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'edl' })}
-                        >
-                          EDL (9008)
-                        </button>
-                      )}
+                      <button
+                        className="dft-btn dft-btn-amber"
+                        disabled={!selectedAdbSerial || busy}
+                        onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'edl' })}
+                      >
+                        Reboot EDL (9008)
+                      </button>
                     </div>
                   </div>
 
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>Read-Only Telemetry & Logs</span>
-                      <BatteryCharging size={14} />
-                    </div>
-                    <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('battery-stats')}>
-                        Battery Health
-                      </button>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('memory-info')}>
-                        RAM / MemInfo
-                      </button>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('cpu-info')}>
-                        CPU Info
-                      </button>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('network-info')}>
-                        Network / IP
-                      </button>
-                      <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('logcat-tail')}>
-                        Logcat (Last 150)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* DEVICE TELEMETRY TABLE */}
-                <div className="dft-card">
-                  <div className="dft-card-header">
-                    <span>Device Telemetry Output</span>
-                    <span style={{ color: '#64748b', fontWeight: 500 }}>
-                      {deviceInfo ? `${deviceInfo.brand} ${deviceInfo.model}` : 'Click "Read Device Info"'}
-                    </span>
-                  </div>
-                  <div style={{ padding: 12 }}>
-                    {!deviceInfo ? (
-                      <div style={{ color: '#64748b', fontSize: 12 }}>
-                        Connect an Android device with USB Debugging enabled and click <b>Read Device Info</b>.
-                      </div>
-                    ) : (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 8 }}>
-                        {[
-                          ['Brand / OEM', `${deviceInfo.brand} (${deviceInfo.manufacturer})`],
-                          ['Model / Market', `${deviceInfo.model} / ${deviceInfo.marketName}`],
-                          ['Codename', deviceInfo.codename],
-                          ['Android / SDK', `Android ${deviceInfo.androidVersion} (API ${deviceInfo.sdkVersion})`],
-                          ['Security Patch', deviceInfo.securityPatch],
-                          ['Build ID', deviceInfo.buildId],
-                          ['CPU ABI', deviceInfo.abi],
-                          ['Bootloader', deviceInfo.bootloader],
-                          ['Verified Boot', deviceInfo.verifiedBoot],
-                          ['SELinux / Crypto', `${deviceInfo.selinux} / ${deviceInfo.encryption}`],
-                          ['Battery', `${deviceInfo.batteryLevel} (${deviceInfo.batteryStatus}, ${deviceInfo.batteryTemp}, ${deviceInfo.batteryHealth})`],
-                          ['RAM / Storage', `${deviceInfo.ramTotal} | ${deviceInfo.storageSummary}`],
-                          ['Root Check', deviceInfo.rootStatus],
-                          ['SIM Operator', deviceInfo.simOperator],
-                          ...(deviceInfo.miuiVersion ? [['MIUI / HyperOS', deviceInfo.miuiVersion]] : []),
-                          ...(deviceInfo.oneUiVersion ? [['One UI Version', deviceInfo.oneUiVersion]] : []),
-                        ].map(([k, v]) => (
-                          <div
-                            key={k}
-                            style={{
-                              background: '#0a0f19',
-                              border: '1px solid #1e293b',
-                              borderRadius: 4,
-                              padding: '7px 10px',
-                            }}
-                          >
-                            <div style={{ fontSize: 10, color: '#64748b', textTransform: 'uppercase' }}>{k}</div>
-                            <div className="mono" style={{ fontSize: 12, color: '#e2e8f0', marginTop: 2, wordBreak: 'break-word' }}>
-                              {v}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {/* TAB: XIAOMI / FASTBOOT */}
-            {activeTab === 'xiaomi' && (
-              <>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 12 }}>
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>Xiaomi Fastboot & Anti-Rollback</span>
-                      <Wrench size={14} />
-                    </div>
-                    <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <div className="dft-group">
+                    <span className="dft-group-title">Fastboot & Anti-Rollback</span>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
                       <button className="dft-btn dft-btn-primary" disabled={!selectedFastbootSerial || busy} onClick={handleReadFastbootInfo}>
-                        <Info size={14} /> Read Fastboot Vars
+                        <Info size={13} /> Read Fastboot Vars
                       </button>
                       <button
                         className="dft-btn"
                         disabled={!selectedFastbootSerial || busy}
                         onClick={() => runActionWithSafety({ kind: 'fastboot-reboot', serial: selectedFastbootSerial, mode: 'normal' })}
                       >
-                        Reboot System
+                        <RotateCcw size={13} /> Reboot System
                       </button>
                       <button
                         className="dft-btn"
@@ -842,524 +669,510 @@ export default function App() {
                       >
                         Reboot FastbootD
                       </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="dft-group">
+                  <span className="dft-group-title">Safe Fastboot Partition Flash & A/B Slot</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         className="dft-btn"
                         disabled={!selectedFastbootSerial || busy}
-                        onClick={() => runActionWithSafety({ kind: 'fastboot-reboot', serial: selectedFastbootSerial, mode: 'recovery' })}
+                        onClick={() => runActionWithSafety({ kind: 'fastboot-set-slot', serial: selectedFastbootSerial, slot: 'a' })}
                       >
-                        Reboot Recovery
+                        Set Active Slot A
+                      </button>
+                      <button
+                        className="dft-btn"
+                        disabled={!selectedFastbootSerial || busy}
+                        onClick={() => runActionWithSafety({ kind: 'fastboot-set-slot', serial: selectedFastbootSerial, slot: 'b' })}
+                      >
+                        Set Active Slot B
                       </button>
                     </div>
-                  </div>
-
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>A/B Slot & Safe Partition Flash</span>
-                      <Lock size={14} />
-                    </div>
-                    <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button
-                          className="dft-btn"
-                          disabled={!selectedFastbootSerial || busy}
-                          onClick={() => runActionWithSafety({ kind: 'fastboot-set-slot', serial: selectedFastbootSerial, slot: 'a' })}
-                        >
-                          Set Active Slot A
-                        </button>
-                        <button
-                          className="dft-btn"
-                          disabled={!selectedFastbootSerial || busy}
-                          onClick={() => runActionWithSafety({ kind: 'fastboot-set-slot', serial: selectedFastbootSerial, slot: 'b' })}
-                        >
-                          Set Active Slot B
-                        </button>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <select
-                          className="dft-input"
-                          value={flashPart}
-                          onChange={(e) => setFlashPart(e.target.value)}
-                        >
-                          <option value="boot">boot</option>
-                          <option value="init_boot">init_boot</option>
-                          <option value="recovery">recovery</option>
-                          <option value="vbmeta">vbmeta</option>
-                          <option value="dtbo">dtbo</option>
-                          <option value="super">super</option>
-                        </select>
-                        <input
-                          className="dft-input"
-                          style={{ flex: 1, minWidth: 140 }}
-                          placeholder="Select .img file..."
-                          value={flashImgPath}
-                          readOnly
-                        />
-                        <button
-                          className="dft-btn"
-                          onClick={async () => {
-                            const f = await api?.pickFile([{ name: 'Partition Image', extensions: ['img'] }]);
-                            if (f) setFlashImgPath(f);
-                          }}
-                        >
-                          Browse
-                        </button>
-                        <button
-                          className="dft-btn dft-btn-amber"
-                          disabled={!selectedFastbootSerial || !flashImgPath || busy}
-                          onClick={() =>
-                            runActionWithSafety({
-                              kind: 'fastboot-flash',
-                              serial: selectedFastbootSerial,
-                              partition: flashPart,
-                              imagePath: flashImgPath,
-                            })
-                          }
-                        >
-                          <Play size={13} /> Flash
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {fastbootInfo && (
-                  <div className="dft-card">
-                    <div className="dft-card-header">
-                      <span>Fastboot Device Variables</span>
-                      <span className="mono">{formatSerial(fastbootInfo.serial)}</span>
-                    </div>
-                    <div style={{ padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
-                      {[
-                        ['Product', fastbootInfo.product],
-                        ['Variant', fastbootInfo.variant],
-                        ['Bootloader Unlocked', fastbootInfo.unlocked],
-                        ['Secure Boot', fastbootInfo.secure],
-                        ['Bootloader Ver', fastbootInfo.bootloaderVersion],
-                        ['Baseband Ver', fastbootInfo.basebandVersion],
-                        ['Slot Count', fastbootInfo.slotCount],
-                        ['Current Slot', fastbootInfo.currentSlot],
-                        ['Userspace FastbootD', fastbootInfo.isUserspace],
-                        ['Anti-Rollback', fastbootInfo.antiRollback ?? 'N/A'],
-                      ].map(([k, v]) => (
-                        <div key={k} style={{ background: '#0a0f19', border: '1px solid #1e293b', borderRadius: 4, padding: '7px 10px' }}>
-                          <div style={{ fontSize: 10, color: '#64748b' }}>{k}</div>
-                          <div className="mono" style={{ fontSize: 12, color: '#e2e8f0', marginTop: 2 }}>{v}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* TAB: MEDIATEK / QUALCOMM / UNISOC */}
-            {(activeTab === 'mediatek' || activeTab === 'qualcomm' || activeTab === 'unisoc') && (
-              <div className="dft-card">
-                <div className="dft-card-header">
-                  <span>
-                    {activeTab === 'mediatek'
-                      ? 'MediaTek (MTK) BROM & Preloader Monitor'
-                      : activeTab === 'qualcomm'
-                      ? 'Qualcomm Sahara / EDL 9008 Monitor'
-                      : 'Unisoc (Spreadtrum) Diag & Download Monitor'}
-                  </span>
-                  <Cpu size={14} />
-                </div>
-                <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div
-                    style={{
-                      background: 'rgba(14, 165, 233, 0.08)',
-                      border: '1px solid rgba(14, 165, 233, 0.3)',
-                      borderRadius: 4,
-                      padding: 10,
-                      fontSize: 12,
-                      color: '#bae6fd',
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    <b>Safe Mode Notice:</b> OpenDFT Pro monitors Windows USB/COM ports (
-                    {activeTab === 'mediatek'
-                      ? 'VID_0E8D MTK Preloader / BROM'
-                      : activeTab === 'qualcomm'
-                      ? 'VID_05C6 Qualcomm HS-USB QDLoader 9008'
-                      : 'VID_1782 Unisoc / Spreadtrum'}
-                    ) without loading unsigned kernel drivers or unverified exploit binaries.
-                  </div>
-
-                  {activeTab === 'qualcomm' && (
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <select className="dft-input" value={flashPart} onChange={(e) => setFlashPart(e.target.value)}>
+                        <option value="boot">boot</option>
+                        <option value="init_boot">init_boot</option>
+                        <option value="recovery">recovery</option>
+                        <option value="vbmeta">vbmeta</option>
+                        <option value="dtbo">dtbo</option>
+                        <option value="super">super</option>
+                      </select>
+                      <input className="dft-input" style={{ flex: 1 }} placeholder="Select .img file..." value={flashImgPath} readOnly />
+                      <button
+                        className="dft-btn"
+                        onClick={async () => {
+                          const f = await api?.pickFile([{ name: 'Partition Image', extensions: ['img'] }]);
+                          if (f) setFlashImgPath(f);
+                        }}
+                      >
+                        Browse
+                      </button>
                       <button
                         className="dft-btn dft-btn-amber"
-                        disabled={!selectedAdbSerial || busy}
-                        onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'edl' })}
+                        disabled={!selectedFastbootSerial || !flashImgPath || busy}
+                        onClick={() =>
+                          runActionWithSafety({
+                            kind: 'fastboot-flash',
+                            serial: selectedFastbootSerial,
+                            partition: flashPart,
+                            imagePath: flashImgPath,
+                          })
+                        }
                       >
-                        Reboot ADB Device to EDL (9008)
+                        <Play size={12} /> Flash
                       </button>
                     </div>
-                  )}
-
-                  <div style={{ fontWeight: 700, fontSize: 12, color: '#94a3b8' }}>
-                    Detected Matching Ports:
                   </div>
-                  {comPorts.filter((p) =>
+                </div>
+              )}
+
+              {fastbootInfo && (
+                <div className="dft-group">
+                  <span className="dft-group-title">Fastboot Variables</span>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
+                    {[
+                      ['Product', fastbootInfo.product],
+                      ['Unlocked', fastbootInfo.unlocked],
+                      ['Anti-Rollback', fastbootInfo.antiRollback ?? 'N/A'],
+                      ['Current Slot', fastbootInfo.currentSlot],
+                      ['Secure', fastbootInfo.secure],
+                      ['FastbootD', fastbootInfo.isUserspace],
+                    ].map(([k, v]) => (
+                      <div key={k} style={{ background: '#0e1117', border: '1px solid #2b3240', padding: '5px 8px' }}>
+                        <div style={{ fontSize: 10, color: '#687385' }}>{k}</div>
+                        <div className="mono" style={{ fontSize: 11.5 }}>{v}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* SAMSUNG / ANDROID GENERAL */}
+          {(activeTab === 'samsung' || activeTab === 'adb-general') && (
+            <>
+              <div className="dft-group">
+                <span className="dft-group-title">
+                  {activeTab === 'samsung' ? 'Samsung ADB & Service Operations' : 'Android ADB General Operations'}
+                </span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
+                  <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleReadAdbInfo}>
+                    <Info size={13} /> Read Info
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={handleScreenshot}>
+                    <Camera size={13} /> Screenshot
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={handleInstallApk}>
+                    <Package size={13} /> Install APK
+                  </button>
+                  <button
+                    className="dft-btn"
+                    disabled={!selectedAdbSerial || busy}
+                    onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'normal' })}
+                  >
+                    <Power size={13} /> Reboot Normal
+                  </button>
+                  <button
+                    className="dft-btn"
+                    disabled={!selectedAdbSerial || busy}
+                    onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'recovery' })}
+                  >
+                    Reboot Recovery
+                  </button>
+                  <button
+                    className="dft-btn dft-btn-amber"
+                    disabled={!selectedAdbSerial || busy}
+                    onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'bootloader' })}
+                  >
+                    {activeTab === 'samsung' ? 'Download Mode' : 'Bootloader'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="dft-group">
+                <span className="dft-group-title">Hardware & System Diagnostics (Read-Only)</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('battery-stats')}>
+                    <BatteryCharging size={13} /> Battery Health
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('memory-info')}>
+                    RAM / MemInfo
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('cpu-info')}>
+                    CPU Info
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('network-info')}>
+                    Network / IP
+                  </button>
+                  <button className="dft-btn" disabled={!selectedAdbSerial || busy} onClick={() => handleDiagnostic('logcat-tail')}>
+                    Logcat (150 lines)
+                  </button>
+                  <button className="dft-btn dft-btn-amber" disabled={!selectedAdbSerial || busy} onClick={handleSideloadZip}>
+                    Sideload OTA
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* MEDIATEK / QUALCOMM / UNISOC */}
+          {(activeTab === 'mediatek' || activeTab === 'qualcomm' || activeTab === 'unisoc') && (
+            <div className="dft-group">
+              <span className="dft-group-title">
+                {activeTab === 'mediatek'
+                  ? 'MediaTek (MTK) BROM / Preloader Port Monitor'
+                  : activeTab === 'qualcomm'
+                  ? 'Qualcomm Sahara / EDL 9008 Port Monitor'
+                  : 'Unisoc (Spreadtrum) Port Monitor'}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                <div style={{ background: '#0e1117', border: '1px solid #2b3240', padding: 8, color: '#9aa5b5', lineHeight: 1.45 }}>
+                  Safe Mode: Monitors Windows PnP USB/COM ports (
+                  {activeTab === 'mediatek' ? 'VID_0E8D' : activeTab === 'qualcomm' ? 'VID_05C6 9008' : 'VID_1782'}
+                  ) without unsigned drivers or risky exploit payloads.
+                </div>
+                {activeTab === 'qualcomm' && (
+                  <div>
+                    <button
+                      className="dft-btn dft-btn-amber"
+                      disabled={!selectedAdbSerial || busy}
+                      onClick={() => runActionWithSafety({ kind: 'adb-reboot', serial: selectedAdbSerial, mode: 'edl' })}
+                    >
+                      Reboot ADB Device to EDL (9008)
+                    </button>
+                  </div>
+                )}
+                {comPorts
+                  .filter((p) =>
                     activeTab === 'mediatek'
                       ? p.chipHint === 'MediaTek'
                       : activeTab === 'qualcomm'
                       ? p.chipHint === 'Qualcomm EDL'
                       : p.chipHint === 'Unisoc'
-                  ).length === 0 ? (
-                    <div style={{ color: '#64748b', fontSize: 12 }}>
-                      No {activeTab.toUpperCase()} port currently detected. Connect powered-off device while holding Vol+ / Vol- if needed.
-                    </div>
-                  ) : (
-                    comPorts
-                      .filter((p) =>
-                        activeTab === 'mediatek'
-                          ? p.chipHint === 'MediaTek'
-                          : activeTab === 'qualcomm'
-                          ? p.chipHint === 'Qualcomm EDL'
-                          : p.chipHint === 'Unisoc'
-                      )
-                      .map((p, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            padding: 10,
-                            background: '#0a0f19',
-                            border: '1px solid #0ea5e9',
-                            borderRadius: 4,
-                          }}
-                        >
-                          <div style={{ fontWeight: 700, color: '#38bdf8' }}>
-                            {p.port} — {p.name}
-                          </div>
-                          <div className="mono" style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-                            {p.pnpDeviceId}
-                          </div>
-                        </div>
-                      ))
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* TAB: APPS & BLOATWARE */}
-            {activeTab === 'apps-bloat' && (
-              <div className="dft-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 280 }}>
-                <div className="dft-card-header">
-                  <span>App & Bloatware Manager ({filteredPackages.length})</span>
-                  <AppWindow size={14} />
-                </div>
-                <div style={{ padding: 10, display: 'flex', gap: 8, flexWrap: 'wrap', borderBottom: '1px solid #1e293b' }}>
-                  <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleLoadPackages}>
-                    <RefreshCw size={13} /> Load Packages
-                  </button>
-                  <div style={{ position: 'relative', flex: 1, minWidth: 180 }}>
-                    <Search size={13} style={{ position: 'absolute', left: 8, top: 9, color: '#64748b' }} />
-                    <input
-                      className="dft-input"
-                      style={{ width: '100%', paddingLeft: 26 }}
-                      placeholder="Filter package (e.g. com.miui.analytics, facebook)..."
-                      value={pkgSearch}
-                      onChange={(e) => setPkgSearch(e.target.value)}
-                    />
-                  </div>
-                  <select className="dft-input" value={pkgFilter} onChange={(e) => setPkgFilter(e.target.value as typeof pkgFilter)}>
-                    <option value="all">All Packages</option>
-                    <option value="user">User Apps</option>
-                    <option value="system">System Apps</option>
-                    <option value="disabled">Disabled Apps</option>
-                  </select>
-                </div>
-                <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {filteredPackages.slice(0, 150).map((pkg) => (
-                    <div
-                      key={pkg.packageName}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '6px 10px',
-                        background: '#0a0f19',
-                        border: '1px solid #1e293b',
-                        borderRadius: 4,
-                        gap: 8,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span className="mono" style={{ fontSize: 12, color: pkg.isEnabled ? '#e2e8f0' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {pkg.packageName}
-                        </span>
-                        <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 3, background: '#1e293b', color: '#94a3b8' }}>
-                          {pkg.isSystem ? 'SYS' : 'USER'}
-                        </span>
-                        {!pkg.isEnabled && (
-                          <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 3, background: '#78350f', color: '#fcd34d' }}>
-                            DISABLED
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                        {pkg.isEnabled ? (
-                          <button
-                            className="dft-btn"
-                            style={{ padding: '3px 8px', fontSize: 11 }}
-                            onClick={() =>
-                              runActionWithSafety({ kind: 'adb-disable-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })
-                            }
-                          >
-                            Disable
-                          </button>
-                        ) : (
-                          <button
-                            className="dft-btn dft-btn-emerald"
-                            style={{ padding: '3px 8px', fontSize: 11 }}
-                            onClick={() =>
-                              runActionWithSafety({ kind: 'adb-enable-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })
-                            }
-                          >
-                            Enable
-                          </button>
-                        )}
-                        <button
-                          className="dft-btn dft-btn-amber"
-                          style={{ padding: '3px 8px', fontSize: 11 }}
-                          onClick={() =>
-                            runActionWithSafety({ kind: 'adb-uninstall-user-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })
-                          }
-                        >
-                          Uninstall (User 0)
-                        </button>
-                      </div>
+                  )
+                  .map((p, i) => (
+                    <div key={i} style={{ background: '#0e1117', border: '1px solid #0095ff', padding: 8 }}>
+                      <div style={{ fontWeight: 700, color: '#00c2ff' }}>{p.port} — {p.name}</div>
+                      <div className="mono" style={{ fontSize: 11, color: '#9aa5b5' }}>{p.pnpDeviceId}</div>
                     </div>
                   ))}
-                  {packages.length === 0 && (
-                    <div style={{ color: '#64748b', fontSize: 12, padding: 12 }}>
-                      Click <b>Load Packages</b> to inspect installed apps safely.
-                    </div>
-                  )}
-                </div>
               </div>
-            )}
+            </div>
+          )}
 
-            {/* TAB: PARTITIONS */}
-            {activeTab === 'partitions' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="dft-card">
-                  <div className="dft-card-header">
-                    <span>Partition Manager (Safety-Guarded)</span>
-                    <HardDrive size={14} />
-                  </div>
-                  <div style={{ padding: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleLoadPartitions}>
-                      <RefreshCw size={13} /> Read Mounted Partitions (ADB)
-                    </button>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto' }}>
-                      <select className="dft-input" value={erasePart} onChange={(e) => setErasePart(e.target.value)}>
-                        <option value="cache">cache (Safe)</option>
-                        <option value="metadata">metadata (Safe)</option>
-                        <option value="userdata">userdata (Factory Reset!)</option>
-                        <option value="efs">efs (Blocked Test)</option>
-                      </select>
+          {/* APPS & BLOATWARE */}
+          {activeTab === 'apps-bloat' && (
+            <div className="dft-group" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 240 }}>
+              <span className="dft-group-title">App & Bloatware Manager ({filteredPackages.length})</span>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4, marginBottom: 8 }}>
+                <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleLoadPackages}>
+                  <RefreshCw size={12} /> Load Packages
+                </button>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Search size={12} style={{ position: 'absolute', left: 8, top: 8, color: '#687385' }} />
+                  <input
+                    className="dft-input"
+                    style={{ width: '100%', paddingLeft: 24 }}
+                    placeholder="Search package..."
+                    value={pkgSearch}
+                    onChange={(e) => setPkgSearch(e.target.value)}
+                  />
+                </div>
+                <select className="dft-input" value={pkgFilter} onChange={(e) => setPkgFilter(e.target.value as typeof pkgFilter)}>
+                  <option value="all">All</option>
+                  <option value="user">User</option>
+                  <option value="system">System</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {filteredPackages.slice(0, 120).map((pkg) => (
+                  <div
+                    key={pkg.packageName}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '5px 8px',
+                      background: '#0e1117',
+                      border: '1px solid #2b3240',
+                      gap: 6,
+                    }}
+                  >
+                    <span className="mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {pkg.packageName}
+                    </span>
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      {pkg.isEnabled ? (
+                        <button
+                          className="dft-btn"
+                          style={{ padding: '2px 7px', fontSize: 10.5 }}
+                          onClick={() => runActionWithSafety({ kind: 'adb-disable-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })}
+                        >
+                          Disable
+                        </button>
+                      ) : (
+                        <button
+                          className="dft-btn dft-btn-emerald"
+                          style={{ padding: '2px 7px', fontSize: 10.5 }}
+                          onClick={() => runActionWithSafety({ kind: 'adb-enable-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })}
+                        >
+                          Enable
+                        </button>
+                      )}
                       <button
-                        className="dft-btn dft-btn-danger"
-                        disabled={!selectedFastbootSerial || busy}
-                        onClick={() =>
-                          runActionWithSafety({ kind: 'fastboot-erase', serial: selectedFastbootSerial, partition: erasePart })
-                        }
+                        className="dft-btn dft-btn-amber"
+                        style={{ padding: '2px 7px', fontSize: 10.5 }}
+                        onClick={() => runActionWithSafety({ kind: 'adb-uninstall-user-pkg', serial: selectedAdbSerial, packageName: pkg.packageName })}
                       >
-                        <Trash2 size={13} /> Fastboot Erase
+                        Uninstall
                       </button>
                     </div>
                   </div>
-                </div>
-
-                <div className="dft-card">
-                  <div style={{ padding: 10 }}>
-                    {partitions.length === 0 ? (
-                      <div style={{ color: '#64748b', fontSize: 12 }}>No partition list loaded yet.</div>
-                    ) : (
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                        <thead>
-                          <tr style={{ textAlign: 'left', color: '#94a3b8', borderBottom: '1px solid #1e293b' }}>
-                            <th style={{ padding: 6 }}>Partition</th>
-                            <th style={{ padding: 6 }}>Mount Point</th>
-                            <th style={{ padding: 6 }}>Filesystem</th>
-                            <th style={{ padding: 6 }}>Size</th>
-                            <th style={{ padding: 6 }}>Protection</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {partitions.map((p, i) => (
-                            <tr key={i} style={{ borderBottom: '1px solid #0f172a' }}>
-                              <td className="mono" style={{ padding: 6, color: '#38bdf8' }}>{p.name}</td>
-                              <td className="mono" style={{ padding: 6 }}>{p.mountPoint}</td>
-                              <td className="mono" style={{ padding: 6, color: '#94a3b8' }}>{p.fsType}</td>
-                              <td className="mono" style={{ padding: 6 }}>{p.sizeHuman}</td>
-                              <td style={{ padding: 6 }}>
-                                {p.isCritical ? (
-                                  <span style={{ color: '#f87171', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                    <Lock size={12} /> Protected
-                                  </span>
-                                ) : (
-                                  <span style={{ color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                    <CheckCircle2 size={12} /> Standard
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                </div>
+                ))}
               </div>
-            )}
+            </div>
+          )}
 
-            {/* TAB: PORTS & DRIVERS */}
-            {activeTab === 'ports-drivers' && (
-              <div className="dft-card">
-                <div className="dft-card-header">
-                  <span>Windows PnP Serial / COM & Android USB Devices</span>
-                  <button className="dft-btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={refreshDevices}>
-                    <RefreshCw size={12} /> Rescan
+          {/* PARTITIONS */}
+          {activeTab === 'partitions' && (
+            <div className="dft-group">
+              <span className="dft-group-title">Partition Manager (Safety-Guarded)</span>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4, marginBottom: 8, flexWrap: 'wrap' }}>
+                <button className="dft-btn dft-btn-primary" disabled={!selectedAdbSerial || busy} onClick={handleLoadPartitions}>
+                  <HardDrive size={12} /> Read Mounted Partitions
+                </button>
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                  <select className="dft-input" value={erasePart} onChange={(e) => setErasePart(e.target.value)}>
+                    <option value="cache">cache (Safe)</option>
+                    <option value="metadata">metadata (Safe)</option>
+                    <option value="userdata">userdata (Reset!)</option>
+                    <option value="efs">efs (Blocked Test)</option>
+                  </select>
+                  <button
+                    className="dft-btn dft-btn-danger"
+                    disabled={!selectedFastbootSerial || busy}
+                    onClick={() => runActionWithSafety({ kind: 'fastboot-erase', serial: selectedFastbootSerial, partition: erasePart })}
+                  >
+                    <Trash2 size={12} /> Fastboot Erase
                   </button>
                 </div>
-                <div style={{ padding: 12 }}>
-                  {comPorts.length === 0 ? (
-                    <div style={{ color: '#64748b', fontSize: 12 }}>
-                      No active COM or Android/EDL/MTK USB interfaces detected.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {comPorts.map((p, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            padding: 10,
-                            background: '#0a0f19',
-                            border: '1px solid #1e293b',
-                            borderRadius: 4,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 12,
-                          }}
-                        >
-                          <div>
-                            <div style={{ fontWeight: 700, color: '#e2e8f0' }}>
-                              <span style={{ color: '#38bdf8' }}>[{p.port}]</span> {p.name}
-                            </div>
-                            <div className="mono" style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                              {p.pnpDeviceId}
-                            </div>
-                          </div>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              padding: '3px 8px',
-                              borderRadius: 4,
-                              background: '#0f2942',
-                              color: '#7dd3fc',
-                              fontWeight: 700,
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {p.chipHint}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
               </div>
-            )}
-          </main>
+              {partitions.length > 0 && (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', color: '#9aa5b5', borderBottom: '1px solid #2b3240' }}>
+                      <th style={{ padding: 5 }}>Name</th>
+                      <th style={{ padding: 5 }}>Mount</th>
+                      <th style={{ padding: 5 }}>Size</th>
+                      <th style={{ padding: 5 }}>Guard</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {partitions.map((p, i) => (
+                      <tr key={i} style={{ borderBottom: '1px solid #1f2530' }}>
+                        <td className="mono" style={{ padding: 5, color: '#00c2ff' }}>{p.name}</td>
+                        <td className="mono" style={{ padding: 5 }}>{p.mountPoint}</td>
+                        <td className="mono" style={{ padding: 5 }}>{p.sizeHuman}</td>
+                        <td style={{ padding: 5 }}>
+                          {p.isCritical ? (
+                            <span style={{ color: '#ea3943', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <Lock size={11} /> Locked
+                            </span>
+                          ) : (
+                            <span style={{ color: '#16c784', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <CheckCircle2 size={11} /> Safe
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
 
-          {/* BOTTOM LIVE CONSOLE */}
-          <section
+          {/* PORTS & DRIVERS */}
+          {activeTab === 'ports-drivers' && (
+            <div className="dft-group">
+              <span className="dft-group-title">Windows PnP COM & USB Diagnostic Ports</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                {comPorts.length === 0 ? (
+                  <div style={{ color: '#687385' }}>No COM or Android/EDL/MTK USB interfaces detected.</div>
+                ) : (
+                  comPorts.map((p, idx) => (
+                    <div key={idx} style={{ background: '#0e1117', border: '1px solid #2b3240', padding: 8, display: 'flex', justifyContent: 'space-between' }}>
+                      <div>
+                        <div style={{ fontWeight: 700 }}><span style={{ color: '#00c2ff' }}>[{p.port}]</span> {p.name}</div>
+                        <div className="mono" style={{ fontSize: 10.5, color: '#687385' }}>{p.pnpDeviceId}</div>
+                      </div>
+                      <span style={{ color: '#00c2ff', fontWeight: 700 }}>{p.chipHint}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* DEVICE INFO SUMMARY GRID (VISIBLE WHEN READ) */}
+          {deviceInfo && (
+            <div className="dft-group">
+              <span className="dft-group-title">Connected Device Telemetry</span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4 }}>
+                {[
+                  ['Brand / Model', `${deviceInfo.brand} ${deviceInfo.model}`],
+                  ['Codename', deviceInfo.codename],
+                  ['Android / SDK', `${deviceInfo.androidVersion} (API ${deviceInfo.sdkVersion})`],
+                  ['Security Patch', deviceInfo.securityPatch],
+                  ['Bootloader', deviceInfo.bootloader],
+                  ['Root Status', deviceInfo.rootStatus],
+                  ['Battery', `${deviceInfo.batteryLevel} (${deviceInfo.batteryTemp})`],
+                  ['RAM / Storage', `${deviceInfo.ramTotal} | ${deviceInfo.storageSummary}`],
+                  ['SIM / SELinux', `${deviceInfo.simOperator} | ${deviceInfo.selinux}`],
+                ].map(([k, v]) => (
+                  <div key={k} style={{ background: '#0e1117', border: '1px solid #2b3240', padding: '5px 8px' }}>
+                    <div style={{ fontSize: 10, color: '#687385' }}>{k}</div>
+                    <div className="mono" style={{ fontSize: 11, color: '#e6ebf2', wordBreak: 'break-word' }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT FULL-HEIGHT DFT PRO OPERATION LOG PANEL */}
+        <aside
+          style={{
+            flex: '0 0 42%',
+            background: '#0b0e14',
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+          }}
+        >
+          <div
             style={{
-              height: 210,
-              background: '#060910',
-              borderTop: '1px solid #1e293b',
               display: 'flex',
-              flexDirection: 'column',
-              flexShrink: 0,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '7px 10px',
+              background: '#151922',
+              borderBottom: '1px solid #2b3240',
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '6px 12px',
-                background: '#0b111c',
-                borderBottom: '1px solid #1e293b',
-              }}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: '#38bdf8' }}>
-                <Terminal size={13} /> LIVE OPERATION LOG
-              </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className="dft-btn"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
-                  onClick={() => {
-                    const text = logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
-                    navigator.clipboard?.writeText(text);
-                    addLog('INFO', 'LOG', 'Copied operation log to clipboard.');
-                  }}
-                >
-                  <Download size={12} /> Copy Log
-                </button>
-                <button
-                  className="dft-btn"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
-                  onClick={() => setLogs([])}
-                >
-                  Clear
-                </button>
-              </div>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#00c2ff' }}>
+              <Terminal size={13} /> OPERATION LOG
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                className="dft-btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                onClick={() => {
+                  const text = logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
+                  navigator.clipboard?.writeText(text);
+                  addLog('INFO', 'LOG', 'Copied to clipboard.');
+                }}
+              >
+                <Download size={11} /> Save
+              </button>
+              <button className="dft-btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setLogs([])}>
+                Clear
+              </button>
             </div>
-            <div
-              className="mono"
-              style={{
-                flex: 1,
-                overflowY: 'auto',
-                padding: '8px 12px',
-                fontSize: 11.5,
-                lineHeight: 1.5,
-                userSelect: 'text',
-              }}
-            >
-              {logs.map((entry) => {
-                const color =
-                  entry.level === 'OK'
-                    ? '#34d399'
-                    : entry.level === 'WARN'
-                    ? '#fbbf24'
-                    : entry.level === 'ERR'
-                    ? '#f87171'
-                    : entry.level === 'CMD'
-                    ? '#38bdf8'
-                    : '#94a3b8';
-                return (
-                  <div key={entry.id} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                    <span style={{ color: '#475569' }}>[{entry.timestamp}] </span>
-                    <span style={{ color, fontWeight: 700 }}>[{entry.level}] </span>
-                    <span style={{ color: '#64748b' }}>[{entry.source}] </span>
-                    <span style={{ color: '#e2e8f0' }}>{entry.message}</span>
-                  </div>
-                );
-              })}
+          </div>
+
+          <div
+            className="mono"
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              padding: '8px 10px',
+              fontSize: 11.5,
+              lineHeight: 1.5,
+              userSelect: 'text',
+            }}
+          >
+            {logs.map((entry) => {
+              const color =
+                entry.level === 'OK'
+                  ? '#16c784'
+                  : entry.level === 'WARN'
+                  ? '#f59e0b'
+                  : entry.level === 'ERR'
+                  ? '#ea3943'
+                  : entry.level === 'CMD'
+                  ? '#00c2ff'
+                  : '#9aa5b5';
+              return (
+                <div key={entry.id} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  <span style={{ color: '#525d70' }}>[{entry.timestamp}] </span>
+                  <span style={{ color, fontWeight: 700 }}>[{entry.level}] </span>
+                  <span style={{ color: '#687385' }}>{entry.source}: </span>
+                  <span style={{ color: '#e6ebf2' }}>{entry.message}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* PROGRESS BAR AT BOTTOM OF LOG PANEL */}
+          <div style={{ padding: '8px 10px', background: '#141821', borderTop: '1px solid #2b3240' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#9aa5b5', marginBottom: 4 }}>
+              <span>{busy ? 'Executing operation...' : 'Ready'}</span>
+              <span>{progress}%</span>
             </div>
-          </section>
-        </div>
+            <div style={{ height: 8, background: '#0b0e14', border: '1px solid #2b3240', borderRadius: 2, overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${progress}%`,
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #0078d4, #00c2ff)',
+                  transition: 'width 0.2s ease',
+                }}
+              />
+            </div>
+          </div>
+        </aside>
       </div>
 
-      {/* SAFETY CONFIRMATION MODAL */}
+      {/* BOTTOM STATUS BAR */}
+      <footer
+        style={{
+          height: 24,
+          background: '#0d1017',
+          borderTop: '1px solid #262d3b',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 10px',
+          fontSize: 11,
+          color: '#9aa5b5',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', gap: 14 }}>
+          <span>
+            ADB: <b style={{ color: tools.adbPath ? '#16c784' : '#ea3943' }}>{tools.adbPath ? 'READY' : 'MISSING'}</b>
+          </span>
+          <span>
+            Fastboot:{' '}
+            <b style={{ color: tools.fastbootPath ? '#16c784' : '#ea3943' }}>{tools.fastbootPath ? 'READY' : 'MISSING'}</b>
+          </span>
+          <span>
+            Mode: <b style={{ color: dryRun ? '#16c784' : '#f59e0b' }}>{dryRun ? 'SAFE DRY-RUN' : 'LIVE HARDWARE'}</b>
+          </span>
+        </div>
+        <div>
+          <Activity size={11} style={{ display: 'inline', marginRight: 4, color: '#00c2ff' }} />
+          OpenDFT Pro — Safe & Auditable
+        </div>
+      </footer>
+
       <ConfirmModal
         preview={pendingAction?.preview ?? null}
         dryRun={dryRun}
