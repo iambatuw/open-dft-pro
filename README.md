@@ -17,7 +17,7 @@
   - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
   - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
 - **Temp Root & Make Root Analizi (`Auto with adb`)**:
-  - Kernel sürümü (`uname -r`), GKI 2.0 uyumu (`KernelSU` / `APatch` / `Magisk`), `init_boot` / `boot` / `vendor_boot` bölümü ve Bootloader kilit durumunu analiz eder; açık bootloader üzerinde kalıcı yazım yapmadan RAM üzerinden `fastboot boot <.img>` akışını başlatır.
+  - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
 
 ---
 
@@ -35,4 +35,17 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (31 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
+- `tests\OpenDFT.Tests.exe` (35 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
+
+## Güvenlik araştırması referansları
+
+Bu bağlantılar araştırma ve risk değerlendirmesi içindir; depoya istismar veya bootloader kilidi atlatma kodu alınmaz. Kernel sürümü tek başına bir cihazın CVE-2026-43499'a açık olduğunu kanıtlamaz; üretici yamaları ve derleme farkları ayrıca incelenmelidir.
+
+| Kaynak | Konu | OpenDFT kapsamı |
+| --- | --- | --- |
+| [Red Hat GhostLock bülteni](https://access.redhat.com/security/vulnerabilities/RHSB-2026-010) | `rtmutex` / futex PI yolundaki yerel yetki yükseltme açığı | Bilgi kaynağı |
+| [LSPosed/LSPrivilege](https://github.com/LSPosed/LSPrivilege) (eski `YuKongA/ghostlock-app` adresi buraya yönleniyor) | Android üzerinde geçici yetki araştırması | Entegrasyon yok |
+| [x-spy/CVE-2026-43499-popsicle](https://github.com/x-spy/CVE-2026-43499-popsicle) | Cihaza özgü PoC | Entegrasyon yok |
+| [Linuxoid-cn/Mi8E5-Unlocker-by-CVE-2026-43499](https://github.com/Linuxoid-cn/Mi8E5-Unlocker-by-CVE-2026-43499) | Bootloader kilit açma araştırması | Entegrasyon yok |
+| [atlas4381/qualcomm_avb_exploit_poc](https://github.com/atlas4381/qualcomm_avb_exploit_poc) | Qualcomm AVB/bootloader PoC | Entegrasyon yok |
+| [NebuSec/CyberMeowfia](https://github.com/NebuSec/CyberMeowfia) | CVE PoC arşivi | Salt okunur referans |

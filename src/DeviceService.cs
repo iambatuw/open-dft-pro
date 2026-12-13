@@ -459,24 +459,23 @@ namespace OpenDFT
             string locked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
             string sdk = FirstProp(props, new[] { "ro.build.version.sdk" }, "0");
             string firstApi = FirstProp(props, new[] { "ro.product.first_api_level" }, sdk);
-            int sdkNum = 0; int.TryParse(sdk, out sdkNum);
             string slotSuffix = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "none");
-            bool usesInitBoot = (initBootRes.Stdout ?? "").Contains("init_boot") || sdkNum >= 33;
+            bool usesInitBoot = initBootRes.Success && (initBootRes.Stdout ?? "").Contains("/init_boot");
             string kernel = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim();
             string suState = (suRes.Success && !string.IsNullOrWhiteSpace(suRes.Stdout)) ? "Root Active (" + suRes.Stdout.Trim() + ")" : "Not Rooted";
             string magiskVer = (magiskRes.Success && !string.IsNullOrWhiteSpace(magiskRes.Stdout)) ? magiskRes.Stdout.Trim() : "None detected";
-            string targetPart = usesInitBoot ? "init_boot" : "boot";
+            string targetPart = usesInitBoot ? "init_boot" : "boot (verify device layout)";
 
             var sb = new StringBuilder();
             sb.AppendLine("Kernel Release   : " + kernel);
-            sb.AppendLine("Bootloader State : " + (locked == "1" ? "LOCKED (Temp RAM boot blocked until unlocked)" : (locked == "0" ? "UNLOCKED (Fastboot Temp RAM boot ready)" : locked)));
+            sb.AppendLine("Bootloader State : " + (locked == "1" ? "LOCKED (Temp RAM boot blocked)" : (locked == "0" ? "UNLOCKED (check fastboot boot support)" : "Unknown (do not boot an image yet)")));
             sb.AppendLine("Current Root     : " + suState + " | Magisk: " + magiskVer);
             sb.AppendLine("Active A/B Slot  : " + slotSuffix);
             sb.AppendLine("Target Partition : " + targetPart + " (Android SDK " + sdk + " / First API " + firstApi + ")");
-            sb.AppendLine("GKI Note         : " + (kernel.Contains("android14-") || kernel.Contains("android13-") || kernel.Contains("android15-")
-                ? "GKI 2.0 kernel detected -> Supports KernelSU LKM / APatch / Magisk init_boot patching."
-                : "Legacy / Vendor kernel -> Patch " + targetPart + ".img with Magisk."));
-            sb.AppendLine("Safe Temp Root   : Flashless 'fastboot boot <magisk_patched.img>' runs root in RAM until next reboot.");
+            sb.AppendLine("GKI Signal      : " + (System.Text.RegularExpressions.Regex.IsMatch(kernel, @"android(12|13|14|15)-")
+                ? "Android GKI-style release; verify module support for this exact kernel."
+                : "GKI compatibility cannot be inferred from this release."));
+            sb.AppendLine("Temp Boot Note  : fastboot boot loads a compatible image into RAM only when the bootloader supports it; no flash write is requested.");
             return sb.ToString().TrimEnd();
         }
 
@@ -566,6 +565,22 @@ namespace OpenDFT
                     ExitCode = -1,
                     Error = preview.BlockReason
                 };
+            }
+
+            if (req.ActionId == "fastboot_boot_image")
+            {
+                var device = ReadFastbootInfo(req.Serial);
+                if (!string.Equals(device.BootloaderUnlocked, "yes", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(device.BootloaderUnlocked, "true", StringComparison.OrdinalIgnoreCase) &&
+                    device.BootloaderUnlocked != "1")
+                {
+                    return new ActionResult
+                    {
+                        Success = false,
+                        ExitCode = -1,
+                        Error = "Temp boot blocked: Fastboot did not confirm an unlocked bootloader."
+                    };
+                }
             }
 
             string exe = req.Mode == ActionTargetMode.Fastboot ? _fastbootPath : _adbPath;

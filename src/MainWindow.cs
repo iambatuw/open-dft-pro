@@ -983,7 +983,7 @@ namespace OpenDFT
                 Margin = new Thickness(0, 0, 0, 8)
             });
 
-            var autoRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            var autoRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             var analyzeBtn = CreateDftBlueButton("Auto with adb (Analyze Temp Root / GKI)", 26);
             analyzeBtn.Width = 280;
             analyzeBtn.Margin = new Thickness(0, 0, 8, 0);
@@ -999,20 +999,19 @@ namespace OpenDFT
             sp.Children.Add(autoRow);
 
             sp.Children.Add(new TextBlock { Text = "Patched Image (.img) for Temp RAM Boot (fastboot boot):", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 4) });
-            var dock = new DockPanel();
+            var dock = new StackPanel();
             var browse = new Button { Content = "Browse .img", Width = 88, Height = 25, Margin = new Thickness(6, 0, 6, 0), Style = StyleGray, FontSize = 11 };
             browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Boot / Init_Boot Image (*.img)|*.img" }; if (dlg.ShowDialog() == true) _tempBootImgBox.Text = dlg.FileName; };
-            DockPanel.SetDock(browse, Dock.Right);
-            dock.Children.Add(browse);
 
             var bootBtn = CreateDftBlueButton("Temp Boot Root (RAM)", 25);
             bootBtn.Width = 155;
             bootBtn.Click += async (s, e) => await RunGuardedFastbootAction("fastboot_boot_image", "Temp RAM Boot (.img)", localFile: _tempBootImgBox.Text);
-            DockPanel.SetDock(bootBtn, Dock.Right);
-            dock.Children.Add(bootBtn);
-
             _tempBootImgBox = new TextBox { Height = 25, BorderBrush = B(ColBorderDark), Padding = new Thickness(4, 2, 4, 2) };
             dock.Children.Add(_tempBootImgBox);
+            var actionRow = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+            actionRow.Children.Add(browse);
+            actionRow.Children.Add(bootBtn);
+            dock.Children.Add(actionRow);
             sp.Children.Add(dock);
 
             gb.Content = sp;
@@ -1550,7 +1549,7 @@ namespace OpenDFT
                 AppendLogField("RAM / Storage", string.Format("{0} | {1}", info.RamTotal, info.DataStorageSummary));
                 AppendLogField("Battery", string.Format("{0} | {1} | {2}", info.BatteryLevel, info.BatteryStatus, info.BatteryTemp));
                 AppendLogField("Operation time", string.Format("{0:00}:{1:00}", sw.Elapsed.Minutes, sw.Elapsed.Seconds));
-                AppendLogField("Operation", "Finish 4.0");
+                AppendLogRaw("#1B8A5A", "Operation: Read Info [Success]");
             }
             catch (Exception ex) { AppendLog("#D32F2F", "Error: " + ex.Message); }
             EndOperation();

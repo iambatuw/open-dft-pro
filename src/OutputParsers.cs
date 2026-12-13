@@ -147,33 +147,45 @@ namespace OpenDFT
             foreach (var raw in lines)
             {
                 string line = raw.Trim();
+                // Some Android releases prefix each phone's fields with "Phone Id=X".
+                // Never print the raw ServiceState object: it can span thousands of characters.
+                int stateOffset = line.IndexOf("mServiceState=", StringComparison.OrdinalIgnoreCase);
+                if (stateOffset > 0) line = line.Substring(stateOffset);
                 if (line.StartsWith("mServiceState=", StringComparison.OrdinalIgnoreCase))
                 {
                     simIndex++;
                     string voice = ExtractMatch(line, @"mVoiceRegState=\d+\(([^)]+)\)", "-");
                     string data = ExtractMatch(line, @"mDataRegState=\d+\(([^)]+)\)", "-");
-                    string op = ExtractMatch(line, @"mOperatorAlphaLong=([^,\s}]+)", "-");
+                    string op = ExtractMatch(line, @"mOperatorAlphaLong=([^,}]+)", "-").Trim();
                     string voiceTech = ExtractMatch(line, @"getRilVoiceRadioTechnology=\d+\(([^)]+)\)", "-");
                     string dataTech = ExtractMatch(line, @"getRilDataRadioTechnology=\d+\(([^)]+)\)", "-");
-                    string bw = ExtractMatch(line, @"mCellBandwidths=\[(\d+)\]", "");
+                    string bw = ExtractMatch(line, @"mCellBandwidths=\[(\d+)(?:,|\])", "");
                     string mcc = ExtractMatch(line, @"mMcc=([^,\s}]+)", "");
                     string mnc = ExtractMatch(line, @"mMnc=([^,\s}]+)", "");
+                    if (mcc.Length == 0 || mnc.Length == 0)
+                    {
+                        string numeric = ExtractMatch(line, @"mOperatorNumeric=(\d{5,6})", "");
+                        if (numeric.Length >= 5) { mcc = numeric.Substring(0, 3); mnc = numeric.Substring(3); }
+                    }
                     string mccMnc = (!string.IsNullOrEmpty(mcc) && !string.IsNullOrEmpty(mnc)) ? (mcc + "-" + mnc) : "-";
 
-                    if (voice == "OUT_OF_SERVICE" && op == "null")
+                    if ((voice == "OUT_OF_SERVICE" || voice == "POWER_OFF") && (op == "null" || op == "-"))
                     {
                         summary.Add(string.Format("SIM Slot {0}       : ABSENT / OUT_OF_SERVICE", simIndex));
                     }
                     else
                     {
-                        string bwText = !string.IsNullOrEmpty(bw) ? string.Format(" ({0} kHz)", bw) : "";
+                        int bwKhz;
+                        string bwText = int.TryParse(bw, out bwKhz) && bwKhz > 0 ? string.Format(" ({0} MHz)", bwKhz / 1000.0) : "";
                         summary.Add(string.Format("SIM Slot {0}       : Voice={1} | Data={2}", simIndex, voice, data));
                         summary.Add(string.Format("  Operator / RAT : {0} [{1}] | Voice={2} | Data={3}{4}", op, mccMnc, voiceTech, dataTech, bwText));
+                        string vops = ExtractMatch(line, @"(?:mVopsSupport|mVopsSupported|mVopsInfo)=([^,}]+)", "");
+                        if (vops.Length > 0) summary.Add("  VoPS / VoLTE   : " + (vops.Equals("SUPPORTED", StringComparison.OrdinalIgnoreCase) || vops.Equals("true", StringComparison.OrdinalIgnoreCase) ? "Supported" : "Unknown"));
                     }
                 }
                 else if (line.StartsWith("mDataConnectionState=", StringComparison.OrdinalIgnoreCase) && simIndex > 0)
                 {
-                    string dc = line.Substring(21).Trim();
+                    string dc = line.Substring("mDataConnectionState=".Length).Trim();
                     string dcLabel = dc == "2" ? "Connected" : (dc == "0" ? "Disconnected" : (dc == "-1" ? "Absent/Idle" : dc));
                     summary.Add(string.Format("  Data Link {0}    : {1}", simIndex, dcLabel));
                 }

@@ -187,6 +187,10 @@ namespace OpenDFT.Tests
                 "  mDataConnectionState=0\n");
             string joinedTel = string.Join("\n", telLines);
             Assert(joinedTel.Contains("ABSENT / OUT_OF_SERVICE") && joinedTel.Contains("Netgsm [286-01]") && joinedTel.Contains("Voice=LTE"), "ParseTelephonyRegistry parses Netgsm LTE cleanly");
+            Assert(joinedTel.Contains("20 MHz") && !joinedTel.Contains("mServiceState={") && joinedTel.Contains("Data Link 2    : Disconnected"), "Telephony summary uses MHz, hides raw objects and maps data link");
+
+            var numericTel = OutputParsers.ParseTelephonyRegistry("mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mOperatorAlphaLong=Netgsm, mOperatorNumeric=28601, mVopsSupport=SUPPORTED, mCellBandwidths=[20000,10000]}\n");
+            Assert(string.Join("\n", numericTel).Contains("Netgsm [286-01]") && string.Join("\n", numericTel).Contains("VoPS / VoLTE   : Supported"), "Telephony summary reads operator numeric and VoPS");
 
             var rawXml = OutputParsers.ParseQualcommRawprogramXml("<data><program label=\"modem\" filename=\"NON-HLOS.bin\" start_sector=\"100\" num_partition_sectors=\"2048\" /></data>");
             Assert(rawXml.Count == 1 && rawXml[0].PartitionName == "modem" && rawXml[0].FileName == "NON-HLOS.bin", "ParseQualcommRawprogramXml parses XML");
