@@ -545,24 +545,39 @@ namespace OpenDFT
         public List<string> DisableUpdatePackages(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            var targets = new[]
-            {
-                "com.android.updater",
-                "com.miui.daemon",
-                "com.miui.analytics",
-                "com.miui.msa.global",
-                "com.miui.systemAdSolution"
-            };
-
             var logs = new List<string>();
-            foreach (var pkg in targets)
-            {
-                var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "disable-user", "--user", "0", pkg }, 8000);
-                string msg = !string.IsNullOrWhiteSpace(res.Stdout) ? res.Stdout.Trim() : (res.Stderr ?? "").Trim();
-                logs.Add(pkg + " -> " + (string.IsNullOrEmpty(msg) ? (res.Success ? "disabled" : "not present / skipped") : msg));
-            }
+            var found = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", "com.android.updater" }, 8000);
+            if (!found.Success || !(found.Stdout ?? "").Contains("package:"))
+                throw new IOException("Xiaomi updater package com.android.updater was not found on this device.");
+            var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "disable-user", "--user", "0", "com.android.updater" }, 8000);
+            if (!res.Success) throw new IOException("Updater disable failed: " + (res.Error ?? res.Stderr ?? res.Stdout));
+            var check = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "-d", "--user", "0" }, 8000);
+            if (!check.Success || !PackageListContains(check.Stdout, "com.android.updater"))
+                throw new IOException("Updater disable command ran, but disabled state could not be verified.");
+            logs.Add("com.android.updater -> disabled for user 0 (verified)");
             ThrowIfCancelled();
             return logs;
+        }
+
+        public static bool PackageListContains(string output, string packageName)
+        {
+            return (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(line => string.Equals(line.Trim(), "package:" + packageName, StringComparison.Ordinal));
+        }
+
+        public List<string> RestoreUpdatePackages(string serial)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            var found = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", "com.android.updater" }, 8000);
+            if (!found.Success || !(found.Stdout ?? "").Contains("package:"))
+                throw new IOException("Xiaomi updater package com.android.updater was not found on this device.");
+            var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "enable", "--user", "0", "com.android.updater" }, 8000);
+            if (!res.Success) throw new IOException("Updater restore failed: " + (res.Error ?? res.Stderr ?? res.Stdout));
+            var check = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "-d", "--user", "0" }, 8000);
+            if (!check.Success || PackageListContains(check.Stdout, "com.android.updater"))
+                throw new IOException("Updater enable command ran, but enabled state could not be verified.");
+            ThrowIfCancelled();
+            return new List<string> { "com.android.updater -> enabled for user 0 (verified)" };
         }
 
         public string RefreshRadioDiagnostics(string serial)

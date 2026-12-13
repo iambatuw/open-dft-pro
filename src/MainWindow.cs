@@ -1305,6 +1305,11 @@ namespace OpenDFT
             bDisUpd.Click += async (s, e) => await DisableXiaomiUpdatesAsync();
             rightStack.Children.Add(bDisUpd);
 
+            var bRestoreUpd = CreateDftBlueButton("Enable Update(adb)", 26);
+            bRestoreUpd.Margin = new Thickness(0, 0, 0, 5);
+            bRestoreUpd.Click += async (s, e) => await RestoreXiaomiUpdatesAsync();
+            rightStack.Children.Add(bRestoreUpd);
+
             var bBlStatus = CreateDftBlueButton("Account / Bootloader Status", 26);
             bBlStatus.Click += async (s, e) => await ReadBootloaderAndAvbAsync();
             rightStack.Children.Add(bBlStatus);
@@ -1797,12 +1802,30 @@ namespace OpenDFT
         {
             string serial = SelectedAdbSerial();
             if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
+            StartOperationRaw("Disabling Xiaomi updater for user 0...");
+            try
+            {
+                var results = await Task.Run(() => _service.DisableUpdatePackages(serial));
+                foreach (var line in results) AppendLogRaw("#222222", line);
+                AppendLogRaw("#1B8A5A", "Operation: Disable Update(adb) [Success]");
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Disable Update(adb) failed: " + ex.Message); }
+            finally { EndOperation(); }
+        }
 
-            StartOperationRaw("Disabling OTA Update & Ad/Analytics packages (User 0)...");
-            var results = await Task.Run(() => _service.DisableUpdatePackages(serial));
-            foreach (var line in results) AppendLogRaw("#222222", line);
-            AppendLogRaw("#1B8A5A", "Operation: Disable Update(adb) [Success]");
-            EndOperation();
+        private async Task RestoreXiaomiUpdatesAsync()
+        {
+            string serial = SelectedAdbSerial();
+            if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
+            StartOperationRaw("Enabling Xiaomi updater for user 0...");
+            try
+            {
+                var results = await Task.Run(() => _service.RestoreUpdatePackages(serial));
+                foreach (var line in results) AppendLogRaw("#222222", line);
+                AppendLogRaw("#1B8A5A", "Operation: Enable Update(adb) [Success]");
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Enable Update(adb) failed: " + ex.Message); }
+            finally { EndOperation(); }
         }
 
         private async Task ExportDiagnosticSnapshotAsync()

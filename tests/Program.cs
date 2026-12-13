@@ -232,6 +232,11 @@ namespace OpenDFT.Tests
             var sunstone = DeviceDatabase.FilterModels("Xiaomi", "sunstone");
             Assert(sunstone.Count == 1 && sunstone[0].ModelCode == "22111317G", "Redmi Note 12 5G sunstone is in the device catalog");
 
+            Assert(DeviceService.PackageListContains("package:com.android.updater\r\n", "com.android.updater") &&
+                   !DeviceService.PackageListContains("package:com.android.updater.evil\r\n", "com.android.updater") &&
+                   !DeviceService.PackageListContains("Error: unavailable", "com.android.updater"),
+                   "Updater state check matches the exact package name");
+
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
         }

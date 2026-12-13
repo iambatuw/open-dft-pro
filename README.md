@@ -21,6 +21,7 @@
 - **QCN dosya kontrolü**: Seçilen `.qcn/.xqcn` dosyasının boyutu ve SHA-256 özeti gösterilir.
 - **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
 - **Xiaomi DIAG seçenekleri**: `Enable Diag(No Root)` bağlı cihazdaki HyperOS sürümüne göre dialer kodunu açar. Sağ tık menüsü kullanıcı tarafından seçilen yerel MiDiag APK'nın ADB ile kurulmasına izin verir; uygulama APK indirmez veya paketlemez.
+- **Xiaomi güncelleyici kontrolü**: `Disable Update(adb)` yalnızca `com.android.updater` paketini kullanıcı 0 için devre dışı bırakır ve sonucu doğrular. `Enable Update(adb)` aynı paketi yeniden etkinleştirir.
 - **Temp Root & Make Root Analizi (`Auto with adb`)**:
   - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
 
@@ -40,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (43 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
+- `tests\OpenDFT.Tests.exe` (44 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
 
 ## Güvenlik araştırması referansları
 
