@@ -1,11 +1,55 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 namespace OpenDFT
 {
     public static class ConfirmDialog
     {
+        public static Style CreateButtonStyle(string normalBg, string hoverBg, string pressBg, string borderHex, string fgHex, int corner = 2)
+        {
+            var style = new Style(typeof(Button));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Brush(normalBg)));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(fgHex)));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(borderHex)));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            style.Setters.Add(new Setter(Control.CursorProperty, System.Windows.Input.Cursors.Hand));
+            style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Center));
+            style.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+
+            var borderFactory = new FrameworkElementFactory(typeof(Border), "PART_Border");
+            borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(corner));
+            borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+
+            var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+            cpFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+            cpFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
+            cpFactory.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+            borderFactory.AppendChild(cpFactory);
+
+            style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Button)) { VisualTree = borderFactory }));
+
+            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hoverTrigger.Setters.Add(new Setter(Control.BackgroundProperty, Brush(hoverBg)));
+            style.Triggers.Add(hoverTrigger);
+
+            var pressTrigger = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+            pressTrigger.Setters.Add(new Setter(Control.BackgroundProperty, Brush(pressBg)));
+            style.Triggers.Add(pressTrigger);
+
+            var disTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disTrigger.Setters.Add(new Setter(Control.BackgroundProperty, Brush("#E5E7EB")));
+            disTrigger.Setters.Add(new Setter(Control.BorderBrushProperty, Brush("#CCCCCC")));
+            disTrigger.Setters.Add(new Setter(Control.ForegroundProperty, Brush("#888888")));
+            style.Triggers.Add(disTrigger);
+
+            return style;
+        }
+
         private static Color Hex(string hex)
         {
             return (Color)ColorConverter.ConvertFromString(hex);
@@ -124,27 +168,24 @@ namespace OpenDFT
                 Content = preview.Blocked ? "Close" : "Cancel",
                 Width = 88,
                 Height = 26,
-                Background = Brush("#F2F2F2"),
-                Foreground = Brush("#333333"),
-                BorderBrush = Brush("#B5B5B5"),
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand
+                Style = CreateButtonStyle("#F2F2F2", "#E2E2E2", "#D4D4D4", "#B5B5B5", "#333333")
             };
             cancelBtn.Click += (s, e) => { confirmed = false; win.Close(); };
             btnPanel.Children.Add(cancelBtn);
 
             if (!preview.Blocked)
             {
+                string nBg = preview.Risk == ActionRiskLevel.High ? "#D32F2F" : "#1575B8";
+                string hBg = preview.Risk == ActionRiskLevel.High ? "#E53935" : "#1C87D4";
+                string pBg = preview.Risk == ActionRiskLevel.High ? "#B71C1C" : "#0E5A91";
+                string bBd = preview.Risk == ActionRiskLevel.High ? "#B71C1C" : "#12659E";
                 var okBtn = new Button
                 {
                     Content = "Confirm & Execute",
                     Width = 130,
                     Height = 26,
                     Margin = new Thickness(8, 0, 0, 0),
-                    Background = Brush(preview.Risk == ActionRiskLevel.High ? "#D32F2F" : "#1575B8"),
-                    Foreground = Brushes.White,
-                    BorderThickness = new Thickness(0),
-                    Cursor = System.Windows.Input.Cursors.Hand
+                    Style = CreateButtonStyle(nBg, hBg, pBg, bBd, "#FFFFFF")
                 };
                 okBtn.Click += (s, e) => { confirmed = true; win.Close(); };
                 btnPanel.Children.Add(okBtn);

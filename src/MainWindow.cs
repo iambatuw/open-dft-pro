@@ -80,6 +80,12 @@ namespace OpenDFT
         private const string ColLogBg = "#F0F0F0";
         private const string ColBorderDark = "#B5B5B5";
 
+        private static readonly Style StyleBlue = ConfirmDialog.CreateButtonStyle("#1575B8", "#1C87D4", "#0E5A91", "#12659E", "#FFFFFF", 2);
+        private static readonly Style StyleSlate = ConfirmDialog.CreateButtonStyle("#5A5E63", "#6C7177", "#474B4F", "#474B4F", "#FFFFFF", 2);
+        private static readonly Style StyleTopUtil = ConfirmDialog.CreateButtonStyle("#5A5E63", "#6C7177", "#474B4F", "#5A5E63", "#FFFFFF", 2);
+        private static readonly Style StyleGray = ConfirmDialog.CreateButtonStyle("#F2F2F2", "#E2E2E2", "#D4D4D4", "#CCCCCC", "#333333", 2);
+        private static readonly Style StyleDanger = ConfirmDialog.CreateButtonStyle("#D32F2F", "#E53935", "#B71C1C", "#B71C1C", "#FFFFFF", 2);
+
         public MainWindow()
         {
             Title = "OpenDFT v4.0";
@@ -203,12 +209,10 @@ namespace OpenDFT
             var btn = new Button
             {
                 Content = text,
-                Background = Brushes.Transparent,
-                Foreground = Brushes.White,
+                Style = StyleTopUtil,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(6, 3, 6, 3),
-                FontSize = 11,
-                Cursor = Cursors.Hand
+                FontSize = 11
             };
             btn.Click += (s, e) => onClick();
             return btn;
@@ -227,7 +231,7 @@ namespace OpenDFT
             row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
 
-            _scanAdbBtn = new Button { Content = "Scan ADB", Height = 23, Background = B(ColTopBar), Foreground = Brushes.White, BorderBrush = B("#474B4F"), BorderThickness = new Thickness(1), FontSize = 11, Cursor = Cursors.Hand };
+            _scanAdbBtn = new Button { Content = "Scan ADB", Height = 23, Style = StyleSlate, FontSize = 11 };
             _scanAdbBtn.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
             Grid.SetColumn(_scanAdbBtn, 0);
             row0.Children.Add(_scanAdbBtn);
@@ -239,7 +243,7 @@ namespace OpenDFT
             var stopContent = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             stopContent.Children.Add(new TextBlock { Text = "✕ ", Foreground = B("#E53935"), FontWeight = FontWeights.Bold, FontSize = 10 });
             stopContent.Children.Add(new TextBlock { Text = "STOP", Foreground = Brushes.White, FontSize = 11 });
-            _stopBtn = new Button { Content = stopContent, Height = 23, Background = B(ColTopBar), BorderBrush = B("#474B4F"), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            _stopBtn = new Button { Content = stopContent, Height = 23, Style = StyleSlate };
             _stopBtn.Click += (s, e) => { _isBusy = false; _progressBar.IsIndeterminate = false; _progressBar.Value = 0; if (_progressText != null) _progressText.Text = ""; AppendLog("#D32F2F", "Operation halted by user."); };
             Grid.SetColumn(_stopBtn, 2);
             row0.Children.Add(_stopBtn);
@@ -251,7 +255,7 @@ namespace OpenDFT
             row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
 
-            _scanPortBtn = new Button { Content = "Scan PORT", Height = 23, Background = B("#F2F2F2"), Foreground = B("#555555"), BorderBrush = B("#CCCCCC"), BorderThickness = new Thickness(1), FontSize = 11, Cursor = Cursors.Hand };
+            _scanPortBtn = new Button { Content = "Scan PORT", Height = 23, Style = StyleGray, FontSize = 11 };
             _scanPortBtn.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
             Grid.SetColumn(_scanPortBtn, 0);
             row1.Children.Add(_scanPortBtn);
@@ -502,7 +506,7 @@ namespace OpenDFT
             leftStack.Children.Add(CreateReadonlyRowBox("DIAG Port: Auto-Detect via WMI"));
             leftStack.Children.Add(CreateReadonlyRowBox("SIM / Modem: Clean Parsed Output"));
 
-            var diagBtn = new Button { Content = "Read Modem / Diag [Check]", Height = 26, Margin = new Thickness(0, 4, 0, 0), Background = B("#F5F5F5"), Foreground = B("#444444"), BorderBrush = B("#B5B5B5"), BorderThickness = new Thickness(1), FontSize = 11, Cursor = Cursors.Hand };
+            var diagBtn = new Button { Content = "Read Modem / Diag [Check]", Height = 26, Margin = new Thickness(0, 4, 0, 0), Style = StyleGray, FontSize = 11 };
             diagBtn.Click += async (s, e) => await ReadRadioDiagAsync();
             leftStack.Children.Add(diagBtn);
 
@@ -996,7 +1000,7 @@ namespace OpenDFT
 
             sp.Children.Add(new TextBlock { Text = "Patched Image (.img) for Temp RAM Boot (fastboot boot):", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 4) });
             var dock = new DockPanel();
-            var browse = new Button { Content = "Browse .img", Width = 88, Height = 25, Margin = new Thickness(6, 0, 6, 0), Background = B("#F2F2F2"), BorderBrush = B(ColBorderDark) };
+            var browse = new Button { Content = "Browse .img", Width = 88, Height = 25, Margin = new Thickness(6, 0, 6, 0), Style = StyleGray, FontSize = 11 };
             browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Boot / Init_Boot Image (*.img)|*.img" }; if (dlg.ShowDialog() == true) _tempBootImgBox.Text = dlg.FileName; };
             DockPanel.SetDock(browse, Dock.Right);
             dock.Children.Add(browse);
@@ -1254,7 +1258,7 @@ namespace OpenDFT
             _erasePartCombo.Items.Add("cache"); _erasePartCombo.Items.Add("metadata"); _erasePartCombo.SelectedIndex = 0;
             row1.Children.Add(_erasePartCombo);
 
-            var eraseBtn = new Button { Content = "Safe Erase", Width = 80, Height = 24, Background = B("#D32F2F"), Foreground = Brushes.White, BorderThickness = new Thickness(0), FontSize = 11, Cursor = Cursors.Hand };
+            var eraseBtn = new Button { Content = "Safe Erase", Width = 80, Height = 24, Style = StyleDanger, FontSize = 11 };
             eraseBtn.Click += async (s, e) => await RunGuardedFastbootAction("fastboot_erase_partition", "Safe Erase: " + _erasePartCombo.SelectedItem, partition: Convert.ToString(_erasePartCombo.SelectedItem ?? "cache"));
             row1.Children.Add(eraseBtn);
             controls.Children.Add(row1);
@@ -1265,7 +1269,7 @@ namespace OpenDFT
             var flashBtn = CreateDftBlueButton("Flash .img", 24); flashBtn.Width = 78;
             flashBtn.Click += async (s, e) => await RunGuardedFastbootAction("fastboot_flash_partition", "Flash: " + _flashPartBox.Text, partition: _flashPartBox.Text, localFile: _flashFileBox.Text);
             DockPanel.SetDock(flashBtn, Dock.Right); row2.Children.Add(flashBtn);
-            var browseBtn = new Button { Content = "...", Width = 30, Height = 24, Margin = new Thickness(4, 0, 4, 0), Background = B("#F2F2F2"), BorderBrush = B(ColBorderDark) };
+            var browseBtn = new Button { Content = "...", Width = 30, Height = 24, Margin = new Thickness(4, 0, 4, 0), Style = StyleGray };
             browseBtn.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Image Files (*.img)|*.img" }; if (dlg.ShowDialog() == true) _flashFileBox.Text = dlg.FileName; };
             DockPanel.SetDock(browseBtn, Dock.Right); row2.Children.Add(browseBtn);
             _flashFileBox = new TextBox { Height = 24, BorderBrush = B(ColBorderDark), Padding = new Thickness(4, 2, 4, 2) };
@@ -1293,7 +1297,7 @@ namespace OpenDFT
             sp.Children.Add(new TextBlock { Text = "Mi Assistant / ADB Sideload Official Recovery OTA Update (.zip)", Foreground = B("#222222"), FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
             sp.Children.Add(new TextBlock { Text = "Connect device in Recovery > 'Connect with MiAssistant' (appears as 'sideload'), select official signed .zip and click Start.", Foreground = B("#555555"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var browse = new Button { Content = "Browse .zip", Width = 85, Height = 25, Background = B("#F2F2F2"), BorderBrush = B(ColBorderDark), Margin = new Thickness(6, 0, 0, 0) };
+            var browse = new Button { Content = "Browse .zip", Width = 85, Height = 25, Style = StyleGray, Margin = new Thickness(6, 0, 0, 0) };
             browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Official Recovery ZIP (*.zip)|*.zip" }; if (dlg.ShowDialog() == true) _sideloadZipBox.Text = dlg.FileName; };
             DockPanel.SetDock(browse, Dock.Right); dock.Children.Add(browse);
             _sideloadZipBox = new TextBox { Height = 25, BorderBrush = B(ColBorderDark), Padding = new Thickness(5, 2, 5, 2) };
@@ -1336,10 +1340,10 @@ namespace OpenDFT
             var enBtn = CreateDftBlueButton("Enable", 23); enBtn.Width = 70; enBtn.Margin = new Thickness(0, 0, 5, 0);
             enBtn.Click += async (s, e) => { string pkg = SelectedPackageName(); if (pkg != null) await RunGuardedAdbAction("adb_enable_package", "Enable: " + pkg, packageName: pkg); };
             bottom.Children.Add(enBtn);
-            var pullBtn = new Button { Content = "Backup APK", Width = 88, Height = 23, Margin = new Thickness(0, 0, 5, 0), Background = B(ColTopBar), Foreground = Brushes.White, BorderThickness = new Thickness(0), FontSize = 11, Cursor = Cursors.Hand };
+            var pullBtn = new Button { Content = "Backup APK", Width = 88, Height = 23, Margin = new Thickness(0, 0, 5, 0), Style = StyleSlate, FontSize = 11 };
             pullBtn.Click += async (s, e) => await BackupSelectedApkAsync();
             bottom.Children.Add(pullBtn);
-            var unBtn = new Button { Content = "Uninstall", Width = 78, Height = 23, Background = B("#D32F2F"), Foreground = Brushes.White, BorderThickness = new Thickness(0), FontSize = 11, Cursor = Cursors.Hand };
+            var unBtn = new Button { Content = "Uninstall", Width = 78, Height = 23, Style = StyleDanger, FontSize = 11 };
             unBtn.Click += async (s, e) => { string pkg = SelectedPackageName(); if (pkg != null) await RunGuardedAdbAction("adb_uninstall_user0", "Uninstall: " + pkg, packageName: pkg); };
             bottom.Children.Add(unBtn);
             Grid.SetRow(bottom, 2); grid.Children.Add(bottom);
@@ -1417,7 +1421,7 @@ namespace OpenDFT
 
         private static Button CreateDftBlueButton(string text, double height)
         {
-            return new Button { Content = text, Height = height, Background = B(ColBluePrimary), Foreground = Brushes.White, BorderBrush = B("#12659E"), BorderThickness = new Thickness(1), FontSize = 11, Padding = new Thickness(6, 1, 6, 1), Cursor = Cursors.Hand };
+            return new Button { Content = text, Height = height, Style = StyleBlue, FontSize = 11, Padding = new Thickness(6, 1, 6, 1) };
         }
 
         private static void AddGridBtn(Grid g, int row, int col, string text, Action onClick)
