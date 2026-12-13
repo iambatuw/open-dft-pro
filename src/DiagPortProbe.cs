@@ -9,6 +9,24 @@ namespace OpenDFT
     // Minimal Qualcomm DIAG version probe. It never sends NV or EFS commands.
     public static class DiagPortProbe
     {
+        public static bool IsCandidate(ComPortInfo port)
+        {
+            if (port == null || string.IsNullOrWhiteSpace(port.ComPort)) return false;
+            string label = (port.Name + " " + port.Description).ToUpperInvariant();
+            string id = (port.PnpDeviceId ?? "").ToUpperInvariant();
+            if (id.Contains("PID_9008") || label.Contains("9008") || label.Contains("QDLOADER") ||
+                label.Contains("EDL") || label.Contains("NMEA")) return false;
+            return label.Contains("DIAG") && (port.ChipHint == "Qualcomm" || port.ChipHint == "Xiaomi USB");
+        }
+
+        public static bool InstallConfirmed(ActionResult result)
+        {
+            if (result == null || !result.Success) return false;
+            string output = result.Stdout + "\n" + result.Stderr;
+            if (output.IndexOf("Failure", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            return Array.Exists(output.Split('\n'), line => line.Trim() == "Success");
+        }
+
         public static ushort Crc16(byte[] data)
         {
             ushort crc = 0xffff;
@@ -89,7 +107,7 @@ namespace OpenDFT
                         if (next != 0x7e) continue;
                         byte[] response = Decode(frame.ToArray());
                         frame.Clear();
-                        if (response == null || response.Length == 0 || response[0] != 0x00) continue;
+                        if (response == null || response.Length <= 1 || response[0] != 0x00) continue;
                         var text = new StringBuilder();
                         for (int i = 1; i < response.Length && text.Length < 80; i++)
                             if (response[i] >= 32 && response[i] <= 126) text.Append((char)response[i]);

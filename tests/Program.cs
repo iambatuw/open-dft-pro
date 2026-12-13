@@ -223,6 +223,13 @@ namespace OpenDFT.Tests
             Assert(DeviceService.RootAccessGranted(new ActionResult { Success = true, Stdout = "0\r\n" }), "Root probe accepts uid 0");
             Assert(!DeviceService.RootAccessGranted(new ActionResult { Success = true, Stdout = "/system/xbin/su" }) &&
                    !DeviceService.RootAccessGranted(new ActionResult { Success = false, Stdout = "0" }), "Root probe rejects binary presence and failed commands");
+            Assert(DiagPortProbe.IsCandidate(new ComPortInfo { Name = "Qualcomm HS-USB Diagnostics 9091 (COM4)", ChipHint = "Xiaomi USB", ComPort = "COM4" }),
+                "Xiaomi USB diagnostics interface is recognized");
+            Assert(!DiagPortProbe.IsCandidate(new ComPortInfo { Name = "Diagnostics", ChipHint = "Qualcomm", PnpDeviceId = "USB\\VID_05C6&PID_9008", ComPort = "COM5" }) &&
+                !DiagPortProbe.IsCandidate(new ComPortInfo { Name = "Qualcomm modem", ChipHint = "Qualcomm", ComPort = "COM6" }), "EDL and modem ports are excluded");
+            Assert(DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Performing Streamed Install\r\nSuccess\r\n" }) &&
+                !DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Failure [INSTALL_FAILED_INVALID_APK]" }) &&
+                !DiagPortProbe.InstallConfirmed(new ActionResult { Success = false, Stdout = "Success" }), "ADB must confirm APK installation");
             var cancelService = new DeviceService();
             cancelService.CancelCurrentOperation();
             bool cancelSet = cancelService.IsCancelled;

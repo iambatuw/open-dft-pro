@@ -7,7 +7,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `Read Info [adb]` | `getprop`, pil, depolama ve diğer ADB okumalarını özetler | Gerekli |
 | `Read Info [Diag]` | Qualcomm COM portuna DIAG sürüm isteği gönderir; ADB varsa radyo özetini ayrıca okur | Gerekli; tam DIAG NV okuması değildir |
 | `Enable Diag` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister | Gerekli; üretici USB yapılandırması izin vermeyebilir |
-| `Enable Diag(No Root)` | Sürüme göre dialer kodunu açar; sağ tık menüsünde kullanıcıdan seçilen yerel MiDiag APK kurulumu bulunur | Gerekli; APK sağlanmaz veya otomatik indirilmez |
+| `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |
 | `Disable Update(adb)` / `Enable Update(adb)` | Yalnızca `com.android.updater` paketini kullanıcı 0 için kapatır/açar; paket durumunu ikinci ADB sorgusuyla doğrular | Gerekli; üretici sürümüne göre paket adı değişebilir |
 | `QCN Tool` | Dosya boyutu ve SHA-256 kontrolü; radyo/port tanısı | QCN okuma/yazma ve IMEI düzenleme yok |
 | Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |

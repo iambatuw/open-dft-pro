@@ -516,6 +516,10 @@ namespace OpenDFT
             repairStack.Children.Add(start);
             repairBox.Content = repairStack;
             leftStack.Children.Add(repairBox);
+            var miDiag = CreateDftBlueButton("Install MiDiag.apk...", 25);
+            miDiag.Margin = new Thickness(0, 5, 0, 0);
+            miDiag.Click += async (s, e) => await InstallLocalMiDiagAsync();
+            leftStack.Children.Add(miDiag);
 
             leftCard.Child = leftStack;
             Grid.SetColumn(leftCard, 0);
@@ -529,9 +533,11 @@ namespace OpenDFT
             AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(requireDiag: true));
             AddGridBtn(g1, 1, 0, "Enable Diag", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
             AddGridBtn(g1, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"));
-            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root)", async () => await EnableXiaomiDiagNoRootAsync());
-            noRootDiag.ToolTip = "Opens a device-specific DIAG dialer code. Right-click to install a local MiDiag APK.";
             var noRootMenu = new ContextMenu();
+            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root) ▾", () => noRootMenu.IsOpen = true);
+            noRootMenu.PlacementTarget = noRootDiag;
+            noRootMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            AddMenuItem(noRootMenu, "Auto (MIUI / HyperOS)", async () => await EnableXiaomiDiagNoRootAsync());
             AddMenuItem(noRootMenu, "Install local MiDiag APK...", async () => await InstallLocalMiDiagAsync());
             AddMenuItem(noRootMenu, "Open *#*#717717#*#*", async () => await RunGuardedAdbAction("adb_enable_diag_dialer", "Open Xiaomi DIAG dialer"));
             AddMenuItem(noRootMenu, "Open *#*#73694364#*#*", async () => await RunGuardedAdbAction("adb_enable_diag_hyperos_dialer", "Open HyperOS DIAG dialer"));
@@ -1724,18 +1730,18 @@ namespace OpenDFT
             int comIndex = _portCombo.SelectedIndex - _fastbootDevices.Count;
             ComPortInfo selectedPort = comIndex >= 0 && comIndex < _comPorts.Count
                 ? _comPorts[comIndex] : null;
-            ComPortInfo diagPort = selectedPort != null && selectedPort.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(selectedPort.ComPort)
-                ? selectedPort : _comPorts.FirstOrDefault(p => p.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(p.ComPort));
+            ComPortInfo diagPort = DiagPortProbe.IsCandidate(selectedPort) ? selectedPort : null;
             if (requireDiag && diagPort == null)
             {
-                AppendLogRaw("#D32F2F", "Read Info [Diag] requires a Qualcomm DIAG COM port. Scan PORT after enabling DIAG on the phone.");
+                AppendLogRaw("#D32F2F", "Scan PORT and select the Diagnostics COM port. EDL 9008 is not DIAG.");
                 return;
             }
-            if (diagPort != null)
+            if (requireDiag)
             {
                 var probe = await Task.Run(() => DiagPortProbe.ReadVersion(diagPort.ComPort));
                 AppendLogRaw(probe.Success ? "#1B8A5A" : "#D32F2F", probe.Success ? probe.Stdout : probe.Error);
-                if (requireDiag && !probe.Success) return;
+                if (!probe.Success || serial == null) return;
+                AppendLogField("Separate ADB source", serial);
             }
             if (serial == null)
             {
@@ -1776,9 +1782,59 @@ namespace OpenDFT
 
         private async Task InstallLocalMiDiagAsync()
         {
-            var dialog = new OpenFileDialog { Filter = "Android APK (*.apk)|*.apk", Title = "Select your local MiDiag APK" };
-            if (dialog.ShowDialog() == true)
-                await RunGuardedAdbAction("adb_install_apk", "Install selected DIAG helper APK", localFile: dialog.FileName);
+            var serial = SelectedAdbSerial();
+            if (_isBusy || serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "device")
+            {
+                AppendLog("#D32F2F", "Select an authorized ADB device while idle.");
+                return;
+            }
+            var dialog = new OpenFileDialog { Filter = "Android APK (*.apk)|*.apk", Title = "Select your local MiDiag APK", FileName = "midiag.apk" };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                using (var file = File.OpenRead(dialog.FileName))
+                using (var hash = SHA256.Create())
+                {
+                    if (file.ReadByte() != 'P' || file.ReadByte() != 'K') throw new InvalidDataException("Missing APK archive header.");
+                    file.Position = 0;
+                    string digest = BitConverter.ToString(await Task.Run(() => hash.ComputeHash(file))).Replace("-", "");
+                    AppendLogField("Selected APK SHA-256", digest);
+                    if (_isBusy || SelectedAdbSerial() != serial) throw new IOException("ADB selection changed or busy. Retry.");
+                    var request = new SafeActionRequest { Mode = ActionTargetMode.Adb, Serial = serial,
+                        ActionId = "adb_install_apk", Title = "Install local APK on " + serial, LocalFilePath = dialog.FileName };
+                    var preview = SafetyGuard.EvaluateActionSafety(request);
+                    if (!ConfirmDialog.Show(this, preview) || preview.Blocked) return;
+                    StartOperationRaw("Installing local APK on " + serial);
+                    _rightWorkspace.IsEnabled = false;
+                    try
+                    {
+                        var result = await Task.Run(() => _service.ExecuteSafeAction(request));
+                        if (!DiagPortProbe.InstallConfirmed(result))
+                            throw new IOException("Install not confirmed. " + result.Error + " " + result.Stderr + " " + result.Stdout);
+                        AppendLogRaw("#1B8A5A", "APK installed. Open the helper on the phone.");
+                        AppendLogRaw(ColBluePrimary, "Waiting up to 30 seconds for a Diagnostics port...");
+                        var timer = Stopwatch.StartNew();
+                        bool detected = false;
+                        while (timer.Elapsed.TotalSeconds < 30 && !_service.IsCancelled)
+                        {
+                            var ports = await Task.Run(() => _service.ListComPorts().Where(DiagPortProbe.IsCandidate).ToList());
+                            if (_service.IsCancelled) return;
+                            if (ports.Count > 0)
+                            {
+                                foreach (var port in ports) AppendLogField("Diagnostics candidate", port.DisplayLabel);
+                                AppendLogRaw(ColBluePrimary, "Select the matching port and click Read Info [Diag] to verify.");
+                                detected = true;
+                                break;
+                            }
+                            await Task.Delay(1000);
+                        }
+                        if (!detected && !_service.IsCancelled) AppendLogRaw("#D32F2F", "No Diagnostics port detected. Retry Scan PORT.");
+                    }
+                    finally { _rightWorkspace.IsEnabled = true; EndOperation(); }
+                }
+            }
+            catch (Exception ex) { AppendLog("#D32F2F", "MiDiag: " + ex.Message); }
+            await RefreshAllConnectionsAsync(quiet: true);
         }
 
         private async Task RunTempRootAnalysisAsync()
