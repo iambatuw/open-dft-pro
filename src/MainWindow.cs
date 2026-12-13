@@ -516,6 +516,23 @@ namespace OpenDFT
             repairStack.Children.Add(start);
             repairBox.Content = repairStack;
             leftStack.Children.Add(repairBox);
+            var imeiGroup = CreateDftGroupBox("Repair [Diag] — Standard NV 550");
+            var imeiPanel = new StackPanel();
+            imeiPanel.Children.Add(new TextBlock { Text = "Original factory IMEI (15 digits). Non-indexed NV only; SIM 2 is not supported. Hardware validation pending.", TextWrapping = TextWrapping.Wrap, FontSize = 11 });
+            var imeiBox = new TextBox { MaxLength = 15, Height = 25, Margin = new Thickness(0, 5, 0, 5) };
+            imeiPanel.Children.Add(imeiBox);
+            var originalCheck = new CheckBox { Content = new TextBlock { Text = "Restore this device's original factory IMEI", TextWrapping = TextWrapping.Wrap }, FontSize = 11 };
+            imeiPanel.Children.Add(originalCheck);
+            var repairButton = CreateDftBlueButton("Repair [Diag]", 28);
+            repairButton.IsEnabled = false;
+            Action updateRepair = () => repairButton.IsEnabled = originalCheck.IsChecked == true && OutputParsers.IsValidImei(imeiBox.Text) && imeiBox.Text != "000000000000000";
+            imeiBox.TextChanged += (s, e) => updateRepair();
+            originalCheck.Checked += (s, e) => updateRepair();
+            originalCheck.Unchecked += (s, e) => updateRepair();
+            repairButton.Click += async (s, e) => await RepairOriginalImeiAsync(imeiBox.Text);
+            imeiPanel.Children.Add(repairButton);
+            imeiGroup.Content = imeiPanel;
+            leftStack.Children.Add(imeiGroup);
             var miDiag = CreateDftBlueButton("Install MiDiag.apk...", 25);
             miDiag.Margin = new Thickness(0, 5, 0, 0);
             miDiag.Click += async (s, e) => await InstallLocalMiDiagAsync();
@@ -1779,6 +1796,55 @@ namespace OpenDFT
             await RunGuardedAdbAction(newerHyperOs ? "adb_enable_diag_hyperos_dialer" : "adb_enable_diag_dialer",
                 newerHyperOs ? "Open HyperOS DIAG code" : "Open Xiaomi DIAG code");
             AppendLogRaw("#555555", "If the port does not appear, check the phone's dialer screen and scan COM ports. A local MiDiag APK can be selected from this button's right-click menu.");
+        }
+
+        private async Task RepairOriginalImeiAsync(string imei)
+        {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            int index = _portCombo.SelectedIndex - _fastbootDevices.Count;
+            var selected = index >= 0 && index < _comPorts.Count ? _comPorts[index] : null;
+            if (!DiagPortProbe.IsCandidate(selected)) { AppendLog("#D32F2F", "Select the target Diagnostics COM port first."); return; }
+            if (MessageBox.Show(this, "Restore the entered factory IMEI on " + selected.DisplayLabel + "?\n\nUses standard, non-indexed NV 550. The SIM mapping is determined by modem firmware. This does not select SIM 2.\nA raw NV backup will be saved before writing. Modem service may be affected. Physical-device validation is pending.",
+                "Repair [Diag]", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            string backupFolder = null;
+            StartOperationRaw("Repair [Diag] on " + selected.ComPort);
+            _rightWorkspace.IsEnabled = false;
+            _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
+            _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
+            try
+            {
+                await Task.Run(() => DiagImeiRepair.RepairPort(selected.ComPort, imei, original =>
+                {
+                    backupFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OpenDFT", "Backups",
+                        DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + selected.ComPort + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    Directory.CreateDirectory(backupFolder);
+                    string filePath = Path.Combine(backupFolder, "nv550.original.bin");
+                    using (var file = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    { file.Write(original, 0, original.Length); file.Flush(true); }
+                    using (var sha = SHA256.Create())
+                        File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"), "Format: raw 128-byte NV 550 (not QCN)\r\nPort: " + selected.ComPort +
+                            "\r\nPNP: " + selected.PnpDeviceId + "\r\nUTC: " + DateTime.UtcNow.ToString("o") +
+                            "\r\nSHA256: " + BitConverter.ToString(sha.ComputeHash(original)).Replace("-", ""));
+                    if (!File.ReadAllBytes(filePath).SequenceEqual(original)) throw new IOException("Backup verification failed.");
+                }, () => _service.IsCancelled));
+                AppendLogRaw("#1B8A5A", "Repair [Diag]: NV write acknowledged and read-back matched.");
+                AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "Repair cancelled before writing."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Repair [Diag]: " + ex.Message); }
+            finally
+            {
+                _rightWorkspace.IsEnabled = true;
+                _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
+                _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
+                EndOperation();
+                if (backupFolder != null)
+                {
+                    AppendLogField("NV backup folder", backupFolder);
+                    try { Process.Start(new ProcessStartInfo(backupFolder) { UseShellExecute = true }); }
+                    catch (Exception ex) { AppendLog("#555555", "Could not open backup folder: " + ex.Message); }
+                }
+            }
         }
 
         private async Task InstallLocalMiDiagAsync()

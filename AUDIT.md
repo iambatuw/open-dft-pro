@@ -10,6 +10,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |
 | `Disable Update(adb)` / `Enable Update(adb)` | Yalnızca `com.android.updater` paketini kullanıcı 0 için kapatır/açar; paket durumunu ikinci ADB sorgusuyla doğrular | Gerekli; üretici sürümüne göre paket adı değişebilir |
 | `QCN Tool` | Dosya boyutu ve SHA-256 kontrolü; radyo/port tanısı | QCN okuma/yazma ve IMEI düzenleme yok |
+| `Repair [Diag]` | Standart indekslenmemiş NV 550 okuma, yerel ham yedek, yazma ve geri okuma karşılaştırması | Simüle modem testleri geçti. Fiziksel modem ve yeniden başlatma testi yapılmadı. SIM 2 seçimi yok. |
 | Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |
 | `Make Root` | Kernel, gerçek `init_boot` varlığı, slot, root ve kilit durumunu analiz eder; `fastboot boot` yalnızca Fastboot kilidi açık raporlarsa çalışır | Uyumlu imaj ve cihaz desteği gerekir |
 | `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
@@ -24,11 +25,11 @@ Kilitli bootloader için genel bir “temp unlock” Fastboot komutu yoktur. [Xi
 
 `Enable Diag(No Root)` ana tıklaması yerel APK kurulum akışını başlatır. Kullanıcının telefonda uygulamayı açması gerekir. APK otomatik indirilmez veya otomatik başlatılmaz.
 
-[QFenix](https://github.com/lukejenkins/qfenix) NV okuma/yazma ve XQCN yedekleme/geri yükleme uygulaması içerir. Yayımlanan destek listesi Redmi Note 12 5G uyumluluğunu doğrulamaz. Bu sürümde kaynak kod veya çalıştırılabilir dosya projeye alınmadı. IMEI geri yükleme uygulaması tamamlanmadı.
+[QFenix DIAG uygulamasındaki](https://github.com/lukejenkins/qfenix/blob/master/diag.c) paket alanları standart NV okuma/yazma protokolü için incelendi. OpenDFT bağımsız C# uygulamasında yalnızca indekslenmemiş NV 550 kullanır. [Qualcomm BCD düzeni](https://kernel-develop.blogspot.com/2012/05/how-to-write-imei-without-qpst-or-qxdm.html) için bilinen örnekle kodlama testi bulunur. Modem izin hatalarında işlem durur. Otomatik yeniden deneme, SPC gönderme veya EFS silme uygulanmaz.
 
 DFT Pro ile ilişkilendirilen `midiag.apk` hakkındaki kamuya açık açıklamalar ağırlıkla Android 11–12 / eski MIUI sürümlerinden söz eder; [HyperOS 2 hakkındaki saha raporu](https://www.ceptelefonutamirkursu.com/cep_tamir_kursu/hyper-os-2-0-android-14-15-cihazlarda-midiag-apk-calismiyor.html) uyumluluğun genel olmadığını bildirir. Bu yüzden OpenDFT üçüncü taraf APK'yı paketlemez veya internetten indirmez. Kullanıcının seçtiği yerel APK, mevcut ADB kurulum onayından geçer.
 
-[Qualcomm DIAG protokolü](https://github.com/P1sec/QCSuper/blob/master/docs/The%20Diag%20protocol.md) NV/EFS komutları içerir; QCN dosyasını bir blok bölümüne `dd` ile yazmak doğru bir geri yükleme yöntemi değildir. MediaTek `nvram`/`nvdata` ayrı bölüm ve erişim yöntemleri gerektirir. İnternetten alınmış başka telefona ait dosya, aynı cihazın fabrika yedeği sayılmaz. Bu nedenle mevcut kodda QCN/NVDATA yazıcısı veya serbest IMEI değiştirici yoktur.
+[Qualcomm DIAG protokolü](https://github.com/P1sec/QCSuper/blob/master/docs/The%20Diag%20protocol.md) NV/EFS komutları içerir. QCN dosyaları bir blok bölümüne doğrudan yazılmaz. Mevcut Repair yedeği 128 baytlık ham NV 550 kaydıdır ve QCN dosyası olarak adlandırılmaz. MediaTek NVRAM/NVDATA ve QCN dosyası yazma bu sürümde uygulanmamıştır.
 
 ## Sonraki teknik kapılar
 

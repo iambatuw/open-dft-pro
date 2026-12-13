@@ -17,7 +17,7 @@ Write-Host "[1/3] OpenDFT.exe derleniyor (Native C# WPF v4.0 - DFT Pro Parity)..
     -r:"$fx\System.Management.dll" `
     -r:"$fx\System.Xml.dll" `
     -r:"$fx\System.Xml.Linq.dll" `
-    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DeviceService.cs" "src\ConfirmDialog.cs" "src\MainWindow.cs" "src\Program.cs"
+    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DiagImeiRepair.cs" "src\DeviceService.cs" "src\ConfirmDialog.cs" "src\MainWindow.cs" "src\Program.cs"
 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -26,7 +26,7 @@ Write-Host "[2/3] Birim testleri derleniyor..." -ForegroundColor Cyan
     -r:"$fx\System.Xml.dll" `
     -r:"$fx\System.Xml.Linq.dll" `
     -r:"$fx\System.Management.dll" `
-    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DeviceService.cs" "tests\Program.cs"
+    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DiagImeiRepair.cs" "src\DeviceService.cs" "tests\Program.cs"
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "[3/3] Birim testleri calistiriliyor..." -ForegroundColor Cyan

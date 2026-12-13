@@ -244,8 +244,82 @@ namespace OpenDFT.Tests
                    !DeviceService.PackageListContains("Error: unavailable", "com.android.updater"),
                    "Updater state check matches the exact package name");
 
+            TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
+        }
+
+        private static void TestDiagRepair()
+        {
+            string originalImei = "490154203237518";
+            Assert(BitConverter.ToString(DiagImeiRepair.EncodeImei(originalImei)) == "08-4A-09-51-24-30-32-57-81", "IMEI encoded to expected Qualcomm BCD bytes");
+            bool rejected = false;
+            try { DiagImeiRepair.EncodeImei("000000000000000"); } catch (ArgumentException) { rejected = true; }
+            Assert(rejected, "Rejects zero IMEI before transport");
+            var record = new byte[128]; record[100] = 0x91;
+            int writes = 0, reads = 0;
+            bool backedUp = false;
+            Func<byte[], byte[]> modem = request =>
+            {
+                if (request[0] == 0x27)
+                {
+                    if (!backedUp) throw new Exception("Write before backup");
+                    writes++;
+                    Array.Copy(request, 3, record, 0, 128);
+                }
+                else reads++;
+                var response = new byte[133];
+                response[0] = request[0]; response[1] = 0x26; response[2] = 2;
+                Array.Copy(record, 0, response, 3, 128);
+                return response;
+            };
+            DiagImeiRepair.Repair(modem, originalImei, data => { backedUp = data[100] == 0x91 && data[0] == 0; }, () => false);
+            Assert(writes == 1 && reads == 3 && backedUp && record[100] == 0x91, "Repair backs up before one write and preserves unrelated NV bytes");
+            writes = 0;
+            rejected = false;
+            try { DiagImeiRepair.Repair(modem, originalImei, data => { throw new IOException("disk full"); }, () => false); }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && writes == 0, "Backup failure prevents writing");
+            bool cancel = false;
+            rejected = false;
+            try { DiagImeiRepair.Repair(modem, originalImei, data => cancel = true, () => cancel); }
+            catch (OperationCanceledException) { rejected = true; }
+            Assert(rejected && writes == 0, "STOP before write prevents mutation");
+            var bad = modem(DiagImeiRepair.Request(false, null));
+            bad[131] = 7;
+            rejected = false;
+            try { DiagImeiRepair.ParseResponse(bad, false); } catch (IOException) { rejected = true; }
+            Assert(rejected, "NV permission failure is not success");
+            bad[131] = 0; bad[1] = 0;
+            rejected = false;
+            try { DiagImeiRepair.ParseResponse(bad, false); } catch (IOException) { rejected = true; }
+            Assert(rejected, "Wrong NV item response is rejected");
+            reads = 0; writes = 0;
+            rejected = false;
+            try
+            {
+                DiagImeiRepair.Repair(request =>
+                {
+                    var result = modem(request);
+                    if (request[0] == 0x26 && reads == 3) result[3] ^= 1;
+                    return result;
+                }, originalImei, data => { }, () => false);
+            }
+            catch (IOException ex) { rejected = ex.Message.Contains("state may have changed"); }
+            Assert(rejected && writes == 1, "Read-back mismatch reports uncertain device state without retry");
+            reads = 0; writes = 0;
+            rejected = false;
+            try
+            {
+                DiagImeiRepair.Repair(request =>
+                {
+                    var result = modem(request);
+                    if (request[0] == 0x26 && reads == 2) result[4] ^= 1;
+                    return result;
+                }, originalImei, data => { }, () => false);
+            }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && writes == 0, "Concurrent NV change prevents writing");
         }
     }
 }

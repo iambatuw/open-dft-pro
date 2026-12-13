@@ -29,7 +29,7 @@
 
 ## Sınırlar ve Güvenlik
 
-- **IMEI geri yükleme**: Mevcut sürümde yazıcı uygulanmamıştır. Qualcomm NV desteği, SIM indekslemesi ve cihazın yazma izinleri doğrulanmalıdır. DIAG sürüm yanıtı tek başına IMEI yazma desteğini kanıtlamaz.
+- **Repair [Diag]** — Xiaomi Special içinden orijinal fabrika IMEI'si standart, indekslenmemiş Qualcomm NV 550 kaydına yazılabilir. Seçili Diagnostics COM portu kullanılır. Yazmadan önce 128 baytlık kayıt Belgeler/OpenDFT/Backups altında saklanır ve klasörü açılır. Yazma yanıtı ve geri okuma doğrulanır. SIM 2 seçimi, QCN yazma ve modem erişim kilidi açma uygulanmamıştır. Fiziksel cihaz uyumluluğu ve yeniden başlatma sonrası kalıcılık henüz doğrulanmamıştır.
 - **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super`) silme veya flash yapılmasını engeller.
 
 ---
@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (47 birim testi)
+- `tests\OpenDFT.Tests.exe` (56 birim testi)
 
 ## Güvenlik araştırması referansları
 
