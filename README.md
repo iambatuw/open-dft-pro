@@ -1,28 +1,43 @@
-# OpenDFT Pro
+# OpenDFT
 
-Clean, open-source, safety-first **DFT Pro style Android Service & Diagnostics Suite** built with Electron, React, TypeScript, and official Google Android SDK Platform-Tools (`adb` & `fastboot`).
+**OpenDFT**, Android cihazlar için sıfırdan geliştirilmiş, **%100 açık kaynaklı, virüssüz ve güvenlik korumalı** bir servis, teşhis ve ADB/Fastboot yönetim aracıdır.
 
-## Why OpenDFT Pro?
-- **100% Clean & Auditable**: Zero closed-source binaries, zero shady drivers, zero network telemetry.
-- **Safety Guard & Dry-Run Mode**:
-  - **Safe Dry-Run Mode** is enabled by default so you can test every workflow without modifying your device.
-  - **Critical Partition Lock**: Blocks destructive `erase` or `flash` operations on `efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, and other IMEI/bootloader-critical partitions.
-  - **Command Preview Modal**: Shows the exact `adb` / `fastboot` command and risk warnings before execution.
-  - **Strict Argument Validation**: Uses `execFile` with allowlisted commands (no shell injection).
+> **Yasal Uyarı:** IMEI değiştirme, klonlama veya şebeke kimliği manipülasyonu Türkiye Cumhuriyeti (5809 sayılı Elektronik Haberleşme Kanunu) ve pek çok ülkede yasaktır. OpenDFT içerisinde IMEI yazma/değiştirme özelliği **bulunmaz**; yalnızca cihazın mevcut Baseband/Modem sağlığını okuma ve güvenli servis işlemleri sunulur.
 
-## Features
-- **ADB / General**: Full device telemetry (`getprop`, battery health, RAM/storage, root check, SELinux, bootloader), screenshot capture, APK installer, OTA ZIP sideload, reboot modes (Normal, Recovery, Bootloader, EDL), and read-only diagnostics (`logcat`, `meminfo`, `cpuinfo`, `ip addr`).
-- **Xiaomi / Fastboot**: `fastboot getvar all`, Anti-Rollback check, A/B slot switcher, FastbootD/Recovery reboot, safe `.img` flasher.
-- **Samsung / MediaTek / Qualcomm EDL / Unisoc**: Live Windows PnP USB/COM port monitor (`VID_05C6` 9008, `VID_0E8D` MTK Preloader/BROM, `VID_04E8` Samsung, `VID_1782` Unisoc).
-- **Apps & Bloatware Manager**: Searchable package list, User/System/Disabled filters, reversible Disable/Enable/Uninstall for User 0.
-- **Partitions**: Read-only mounted partition viewer with critical partition protection badges.
+---
 
-## Development & Testing
+## Öne Çıkan Özellikler
 
+- **Güvenli Varsayılanlar (Safe Dry-Run Mode):** Uygulama açılışta `DRY-RUN: ON` modunda başlar; cihazınıza dokunmadan tüm komutları simüle edip doğrulayabilirsiniz.
+- **Safety Guard (Kritik Bölüm Koruması):** `efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem` gibi IMEI/baseband/bootloader bölümlerine yanlışlıkla `erase` veya `flash` atılmasını engeller.
+- **Komut Önizleme ve Onay Penceresi:** Her kritik işlemden önce çalıştırılacak tam `adb` / `fastboot` komutunu ve risk uyarılarını gösterir.
+- **Akıllı USB & Port Tanıma:**
+  - `ADB` ve `Fastboot` cihazlarını otomatik tarar.
+  - Windows PnP COM / USB portlarını (`VID_2717` Xiaomi, `VID_05C6` Qualcomm EDL 9008, `VID_0E8D` MediaTek BROM/Preloader, `VID_04E8` Samsung, `VID_1782` Unisoc) anlık algılar.
+  - Xiaomi telefon MTP modunda (`PID_FF40`) takıldığında USB Hata Ayıklama açılması için rehber uyarısı verir.
+- **Modüller:**
+  - **Xiaomi:** ADB/Fastboot servis, Anti-Rollback ve Fastboot değişken okuma, A/B slot değiştirme, güvenli `.img` flash, Baseband/IMEI sağlık kontrolü.
+  - **Samsung & Android Genel:** Cihaz bilgisi okuma, ekran görüntüsü alma, APK kurma, güvenli yeniden başlatma modları (Normal, Recovery, Bootloader, Download, EDL).
+  - **App Manager:** Sistem/Kullanıcı/Devre Dışı paketleri filtreleme, User 0 için geri alınabilir `Disable` / `Enable` / `Uninstall`.
+  - **Partitions:** Salt-okunur bölüm listesi ve korumalı bölüm kilidi.
+
+---
+
+## Kurulum ve Çalıştırma
+
+### Gereksinimler
+- Windows 10 / 11 (x64)
+- Resmi **Android SDK Platform-Tools** (`adb.exe` ve `fastboot.exe` — `PATH` üzerinde veya `%LOCALAPPDATA%\Android\Sdk\platform-tools\` altında otomatik bulunur)
+
+### Geliştirme & Test
 ```bash
 npm install
-npm test        # Run Vitest unit & safety-guard tests
-npm run typecheck
-npm run build
-npm run dev     # Launch Electron + Vite dev environment
+npm test          # Safety Guard ve Parser birim testleri
+npm run typecheck # TypeScript tip kontrolü
+npm run build     # Üretim derlemesi
+npm run dev       # Geliştirme modunda başlatma
+npm run build:exe # Windows taşınabilir .exe paketleme
 ```
+
+## Lisans
+[MIT](LICENSE)

@@ -1,7 +1,7 @@
 {
-  "name": "open-dft-pro",
+  "name": "opendft",
   "version": "1.0.0",
-  "description": "Clean, open-source, safety-first DFT Pro style Android Service & Diagnostics Suite",
+  "description": "OpenDFT — Clean, open-source, safety-first Android Service & Diagnostics Suite",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && npm run build:electron && electron .\"",
@@ -13,8 +13,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
   "build": {
-    "appId": "com.opendft.pro",
-    "productName": "OpenDFT Pro",
+    "appId": "com.opendft.app",
+    "productName": "OpenDFT",
     "directories": {
       "output": "release"
     },
@@ -26,7 +26,8 @@
     "win": {
       "target": [
         "portable"
-      ]
+      ],
+      "artifactName": "OpenDFT-${version}.exe"
     }
   },
   "keywords": [

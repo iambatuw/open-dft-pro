@@ -106,7 +106,7 @@ export default function App() {
       timestamp: nowTime(),
       level: 'INFO',
       source: 'DFT-PRO',
-      message: 'OpenDFT Pro v1.0.0 initialized. Safe Dry-Run Mode: ON.',
+      message: 'OpenDFT v1.0.0 initialized. Safe Dry-Run Mode: ON.',
     },
   ]);
 
@@ -332,10 +332,10 @@ export default function App() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ background: '#0078d4', color: '#fff', fontWeight: 800, fontSize: 11, padding: '2px 6px', borderRadius: 2 }}>
-            DFT
+            ODFT
           </span>
           <span style={{ fontWeight: 700, fontSize: 13, color: '#f1f5f9' }}>
-            DFT <span style={{ color: '#2ec4ff' }}>PRO</span> <span style={{ fontSize: 11, color: '#6c758d' }}>Open Source Alt v1.0</span>
+            Open<span style={{ color: '#2ec4ff' }}>DFT</span> <span style={{ fontSize: 11, color: '#6c758d' }}>v1.0.0 • Safe Diagnostics</span>
           </span>
         </div>
 
@@ -932,7 +932,7 @@ export default function App() {
         </div>
         <div>
           <Activity size={11} style={{ display: 'inline', marginRight: 4, color: '#2ec4ff' }} />
-          OpenDFT Pro — Safe & Legal Diagnostics
+          OpenDFT — Safe & Legal Diagnostics
         </div>
       </footer>
 
