@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Management;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -218,7 +219,6 @@ namespace OpenDFT
             }
             catch
             {
-                // WMI query failed or unsupported environment; return partial/empty list gracefully
             }
 
             return result;
@@ -231,48 +231,78 @@ namespace OpenDFT
             var props = OutputParsers.ParseGetprop(propRes.Stdout);
 
             var batRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys", "battery" }, 8000);
-            string bLevel, bStatus, bTemp;
-            OutputParsers.ParseDumpsysBattery(batRes.Stdout, out bLevel, out bStatus, out bTemp);
+            string bLevel, bStatus, bTemp, bHealth, bVolt;
+            OutputParsers.ParseDumpsysBatteryFull(batRes.Stdout, out bLevel, out bStatus, out bTemp, out bHealth, out bVolt);
 
+            var memRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "head -n 3 /proc/meminfo" }, 5000);
+            var wmSizeRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "wm size" }, 5000);
+            var wmDenRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "wm density" }, 5000);
+            var dfDataRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "df -h /data" }, 5000);
             var seRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getenforce" }, 5000);
-            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which", "su" }, 5000);
+            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which su" }, 5000);
 
-            string baseband = GetProp(props, "gsm.version.baseband", "");
-            string imeiState = string.IsNullOrEmpty(baseband)
-                ? "Baseband okunamadı (Modem/EFS kontrolü gerekebilir)"
-                : "Baseband aktif (" + baseband + ") - Salt okunur";
+            var dfParts = OutputParsers.ParseDfPartitions(dfDataRes.Stdout);
+            string dataSummary = dfParts.Count > 0
+                ? string.Format("Total: {0} | Used: {1} ({2}) | Free: {3}", dfParts[0].Size, dfParts[0].Used, dfParts[0].UsePercent, dfParts[0].Available)
+                : "-";
+
+            string miOs = FirstProp(props, new[] { "ro.mi.os.version.name", "ro.miui.ui.version.name", "ro.build.display.id" }, "-");
+            string market = FirstProp(props, new[] { "ro.product.marketname", "ro.product.vendor.marketname", "ro.product.odm.marketname" }, "-");
+            string region = FirstProp(props, new[] { "ro.miui.region", "ro.boot.hwc", "ro.product.mod_device" }, "-");
+            string flashLocked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
+            string lockedLabel = flashLocked == "1" ? "Locked (1)" : (flashLocked == "0" ? "Unlocked (0)" : flashLocked);
 
             return new DeviceDetailedInfo
             {
                 Serial = s,
-                Manufacturer = GetProp(props, "ro.product.manufacturer", "-"),
-                Brand = GetProp(props, "ro.product.brand", "-"),
-                Model = GetProp(props, "ro.product.model", "-"),
-                MarketName = GetProp(props, "ro.product.marketname", GetProp(props, "ro.product.vendor.marketname", "-")),
-                Codename = GetProp(props, "ro.product.device", "-"),
-                AndroidVersion = GetProp(props, "ro.build.version.release", "-"),
-                SdkVersion = GetProp(props, "ro.build.version.sdk", "-"),
-                SecurityPatch = GetProp(props, "ro.build.version.security_patch", "-"),
-                BuildFingerprint = GetProp(props, "ro.build.fingerprint", "-"),
-                Hardware = GetProp(props, "ro.hardware", "-"),
-                Board = GetProp(props, "ro.board.platform", "-"),
-                Bootloader = GetProp(props, "ro.bootloader", "-"),
-                Baseband = string.IsNullOrEmpty(baseband) ? "-" : baseband,
-                AbSlot = GetProp(props, "ro.boot.slot_suffix", "A-Only"),
+                Manufacturer = FirstProp(props, new[] { "ro.product.manufacturer" }, "-"),
+                Brand = FirstProp(props, new[] { "ro.product.brand" }, "-"),
+                Model = FirstProp(props, new[] { "ro.product.model" }, "-"),
+                MarketName = market,
+                Codename = FirstProp(props, new[] { "ro.product.device", "ro.product.name" }, "-"),
+                AndroidVersion = FirstProp(props, new[] { "ro.build.version.release" }, "-"),
+                SdkVersion = FirstProp(props, new[] { "ro.build.version.sdk" }, "-"),
+                MiuiOrOsVersion = miOs,
+                BuildId = FirstProp(props, new[] { "ro.build.id" }, "-"),
+                IncrementalVersion = FirstProp(props, new[] { "ro.build.version.incremental" }, "-"),
+                SecurityPatch = FirstProp(props, new[] { "ro.build.version.security_patch" }, "-"),
+                RegionSku = region,
+                Hardware = FirstProp(props, new[] { "ro.hardware", "ro.boot.hardware" }, "-"),
+                Board = FirstProp(props, new[] { "ro.board.platform", "ro.soc.model" }, "-"),
+                CpuAbi = FirstProp(props, new[] { "ro.product.cpu.abi" }, "-"),
+                Bootloader = FirstProp(props, new[] { "ro.bootloader" }, "-"),
+                FlashLocked = lockedLabel,
+                VerifiedBootState = FirstProp(props, new[] { "ro.boot.verifiedbootstate" }, "-"),
+                VbmetaState = FirstProp(props, new[] { "ro.boot.vbmeta.device_state" }, "-"),
+                Baseband = FirstProp(props, new[] { "gsm.version.baseband" }, "-"),
+                SimState = FirstProp(props, new[] { "gsm.sim.state" }, "-"),
+                OperatorName = FirstProp(props, new[] { "gsm.operator.alpha", "gsm.sim.operator.alpha" }, "-"),
+                AbSlot = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "A-Only"),
+                DynamicPartitions = FirstProp(props, new[] { "ro.boot.dynamic_partitions" }, "-"),
+                EncryptionState = FirstProp(props, new[] { "ro.crypto.state" }, "-"),
                 Selinux = !string.IsNullOrEmpty(seRes.Stdout) ? seRes.Stdout : "-",
+                DisplayResolution = OutputParsers.ParseWmSize(wmSizeRes.Stdout),
+                DisplayDensity = OutputParsers.ParseWmDensity(wmDenRes.Stdout),
+                RamTotal = OutputParsers.ParseMemInfoTotal(memRes.Stdout),
+                DataStorageSummary = dataSummary,
                 BatteryLevel = bLevel,
                 BatteryStatus = bStatus,
                 BatteryTemp = bTemp,
-                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Root Mevcut (su)" : "Root Yok / Stock",
-                ImeiStatus = imeiState
+                BatteryHealth = bHealth,
+                BatteryVoltage = bVolt,
+                UsbConfig = FirstProp(props, new[] { "sys.usb.config", "persist.sys.usb.config" }, "-"),
+                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Root Present (su)" : "No Root (Stock)"
             };
         }
 
-        private static string GetProp(Dictionary<string, string> props, string key, string fallback)
+        private static string FirstProp(Dictionary<string, string> props, string[] keys, string fallback)
         {
-            string val;
-            if (props.TryGetValue(key, out val) && !string.IsNullOrWhiteSpace(val))
-                return val;
+            foreach (var k in keys)
+            {
+                string val;
+                if (props.TryGetValue(k, out val) && !string.IsNullOrWhiteSpace(val))
+                    return val;
+            }
             return fallback;
         }
 
@@ -289,6 +319,12 @@ namespace OpenDFT
             string s = SafetyGuard.SanitizeSerial(serial);
             var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "df", "-h" }, 8000);
             return OutputParsers.ParseDfPartitions(res.Stdout);
+        }
+
+        public ActionResult ReadRawShellDiagnostic(string serial, string shellCmd, int timeoutMs = 10000)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            return RunProcess(_adbPath, new[] { "-s", s, "shell", shellCmd }, timeoutMs);
         }
 
         public List<PackageInfo> ListPackages(string serial, bool includeSystem)
@@ -311,6 +347,45 @@ namespace OpenDFT
                     item.IsDisabled = true;
             }
             return list;
+        }
+
+        public ActionResult BackupPackageApk(string serial, string packageName, string outputFolder)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            string pkg = SafetyGuard.ValidatePackageName(packageName);
+            var pathRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", pkg }, 8000);
+            if (!pathRes.Success || string.IsNullOrWhiteSpace(pathRes.Stdout))
+            {
+                return new ActionResult { Success = false, Error = "Paket yolu bulunamadı: " + pkg };
+            }
+
+            var remotePaths = pathRes.Stdout
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim().Replace("package:", ""))
+                .Where(l => l.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (remotePaths.Count == 0)
+                return new ActionResult { Success = false, Error = "APK dosyası bulunamadı." };
+
+            Directory.CreateDirectory(outputFolder);
+            var saved = new List<string>();
+            int idx = 0;
+            foreach (var rp in remotePaths)
+            {
+                string fileName = remotePaths.Count == 1 ? pkg + ".apk" : pkg + "_split_" + idx + ".apk";
+                string dst = Path.Combine(outputFolder, fileName);
+                var pullRes = RunProcess(_adbPath, new[] { "-s", s, "pull", rp, dst }, 30000);
+                if (!pullRes.Success) return pullRes;
+                saved.Add(dst);
+                idx++;
+            }
+
+            return new ActionResult
+            {
+                Success = true,
+                Stdout = string.Join("\n", saved)
+            };
         }
 
         public ActionResult ExecuteSafeAction(SafeActionRequest req)
@@ -338,7 +413,8 @@ namespace OpenDFT
             }
 
             string exe = req.Mode == ActionTargetMode.Fastboot ? _fastbootPath : _adbPath;
-            return RunProcess(exe, preview.Args, 60000);
+            int timeout = req.ActionId == "adb_sideload_zip" ? 300000 : 60000;
+            return RunProcess(exe, preview.Args, timeout);
         }
 
         public ActionResult CaptureScreenshot(string serial, string localSavePath)

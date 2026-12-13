@@ -96,7 +96,7 @@ namespace OpenDFT
                         preview.Args.Add("reboot");
                         preview.Args.Add("recovery");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Cihaz Recovery modunda yeniden başlatılacak.";
+                        preview.Warning = "Cihaz Recovery / Mi Assistant modunda yeniden başlatılacak.";
                         break;
 
                     case "adb_reboot_bootloader":
@@ -106,11 +106,33 @@ namespace OpenDFT
                         preview.Warning = "Cihaz Fastboot / Bootloader moduna alınacak.";
                         break;
 
+                    case "adb_reboot_fastbootd":
+                        preview.Args.Add("reboot");
+                        preview.Args.Add("fastboot");
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Cihaz userspace fastbootd moduna alınacak.";
+                        break;
+
                     case "adb_reboot_edl":
                         preview.Args.Add("reboot");
                         preview.Args.Add("edl");
                         preview.Risk = ActionRiskLevel.High;
                         preview.Warning = "Qualcomm EDL (9008) moduna geçiş istenecek. Çıkmak için Güç tuşuna 10-15 sn basılı tutmanız gerekebilir.";
+                        break;
+
+                    case "adb_tcpip_5555":
+                        preview.Args.Add("tcpip");
+                        preview.Args.Add("5555");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "ADB TCP/IP (port 5555) dinlemeye açılacak.";
+                        break;
+
+                    case "adb_sideload_zip":
+                        string zipPath = ValidateLocalFilePath(req.LocalFilePath, ".zip");
+                        preview.Args.Add("sideload");
+                        preview.Args.Add(zipPath);
+                        preview.Risk = ActionRiskLevel.High;
+                        preview.Warning = "Resmî OTA / Recovery paketi cihazdaki ADB Sideload (Mi Assistant) arayüzüne gönderilecek. Cihazın aynı ağ/bölge imzasına sahip resmî paketi beklediğinden emin olun.";
                         break;
 
                     case "adb_install_apk":
@@ -174,6 +196,14 @@ namespace OpenDFT
                         preview.Args.Add("fastboot");
                         preview.Risk = ActionRiskLevel.Medium;
                         preview.Warning = "Kullanıcı alanı fastbootd moduna geçilecek.";
+                        break;
+
+                    case "fastboot_boot_image":
+                        string bootImgPath = ValidateLocalFilePath(req.LocalFilePath, ".img");
+                        preview.Args.Add("boot");
+                        preview.Args.Add(bootImgPath);
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Seçilen imaj geçici olarak RAM'den başlatılacak (kalıcı olarak flashlanmaz, yeniden başlatınca normale döner).";
                         break;
 
                     case "fastboot_set_active":

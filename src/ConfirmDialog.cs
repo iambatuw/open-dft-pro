@@ -22,123 +22,117 @@ namespace OpenDFT
         {
             var win = new Window
             {
-                Title = preview.Blocked ? "Güvenlik Engeli - OpenDFT" : "İşlem Onayı - OpenDFT",
-                Width = 540,
-                Height = 330,
+                Title = preview.Blocked ? "Security Guard - Blocked" : "OpenDFT Operation Confirm",
+                Width = 530,
+                Height = 310,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
-                Background = Brush("#1E2128"),
-                Foreground = Brush("#E2E8F0"),
+                Background = Brush("#FFFFFF"),
+                Foreground = Brush("#222222"),
                 FontFamily = new FontFamily("Segoe UI")
             };
 
-            var root = new Grid { Margin = new Thickness(18) };
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Header + Risk badge
-            var headerPanel = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-            var titleTb = new TextBlock
+            // Top bar matching DFT Pro header
+            var topBar = new Border
             {
-                Text = preview.Title,
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brush("#F8FAFC"),
-                VerticalAlignment = VerticalAlignment.Center
+                Background = Brush("#5A5E63"),
+                Padding = new Thickness(12, 0, 12, 0)
             };
-
-            string badgeColor = preview.Blocked ? "#DC2626" :
-                                preview.Risk == ActionRiskLevel.High ? "#EA580C" :
-                                preview.Risk == ActionRiskLevel.Medium ? "#D97706" : "#0284C7";
-            string badgeText = preview.Blocked ? "ENGELLENDİ" :
-                               isDryRun ? "DRY-RUN ÖNİZLEME" :
-                               preview.Risk == ActionRiskLevel.High ? "YÜKSEK RİSK" :
-                               preview.Risk == ActionRiskLevel.Medium ? "ORTA RİSK" : "DÜŞÜK RİSK";
+            var topDock = new DockPanel();
+            string badgeColor = preview.Blocked ? "#D32F2F" :
+                                preview.Risk == ActionRiskLevel.High ? "#E67E22" :
+                                preview.Risk == ActionRiskLevel.Medium ? "#F59E0B" : "#1575B8";
+            string badgeText = preview.Blocked ? "BLOCKED" :
+                               isDryRun ? "DRY-RUN" : preview.Risk.ToString().ToUpperInvariant();
 
             var badge = new Border
             {
                 Background = Brush(badgeColor),
-                CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(8, 3, 8, 3),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Child = new TextBlock
-                {
-                    Text = badgeText,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = Brushes.White
-                }
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(8, 2, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = badgeText, Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.Bold }
             };
             DockPanel.SetDock(badge, Dock.Right);
-            headerPanel.Children.Add(badge);
-            headerPanel.Children.Add(titleTb);
-            Grid.SetRow(headerPanel, 0);
-            root.Children.Add(headerPanel);
+            topDock.Children.Add(badge);
+            topDock.Children.Add(new TextBlock
+            {
+                Text = preview.Title,
+                Foreground = Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            topBar.Child = topDock;
+            Grid.SetRow(topBar, 0);
+            root.Children.Add(topBar);
 
-            // Command Box
+            // Body
+            var body = new Grid { Margin = new Thickness(16) };
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
             var cmdBox = new Border
             {
-                Background = Brush("#14161D"),
-                BorderBrush = Brush("#2B3040"),
+                Background = Brush("#F2F2F2"),
+                BorderBrush = Brush("#BFBFBF"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(10),
-                Margin = new Thickness(0, 0, 0, 12),
+                Padding = new Thickness(9),
+                Margin = new Thickness(0, 0, 0, 10),
                 Child = new TextBox
                 {
                     Text = preview.DisplayCommand,
                     IsReadOnly = true,
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
-                    Foreground = Brush("#38BDF8"),
+                    Foreground = Brush("#111111"),
                     FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            Grid.SetRow(cmdBox, 0);
+            body.Children.Add(cmdBox);
+
+            var warnBorder = new Border
+            {
+                Background = Brush(preview.Blocked ? "#FFF1F2" : "#F8FAFC"),
+                BorderBrush = Brush(preview.Blocked ? "#FDA4AF" : "#CBD5E1"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = new TextBlock
+                {
+                    Text = preview.Blocked ? preview.BlockReason : preview.Warning,
+                    Foreground = Brush(preview.Blocked ? "#991B1B" : "#334155"),
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap
                 }
             };
-            Grid.SetRow(cmdBox, 1);
-            root.Children.Add(cmdBox);
+            Grid.SetRow(warnBorder, 1);
+            body.Children.Add(warnBorder);
 
-            // Warning / Block Reason
-            var msgBox = new Border
-            {
-                Background = Brush(preview.Blocked ? "#2B181B" : "#1B2230"),
-                BorderBrush = Brush(preview.Blocked ? "#7F1D1D" : "#2D3B55"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(12),
-                Margin = new Thickness(0, 0, 0, 14),
-                Child = new TextBlock
-                {
-                    Text = preview.Blocked ? preview.BlockReason : preview.Warning,
-                    Foreground = Brush(preview.Blocked ? "#FCA5A5" : "#CBD5E1"),
-                    FontSize = 12.5,
-                    TextWrapping = TextWrapping.Wrap
-                }
-            };
-            Grid.SetRow(msgBox, 2);
-            root.Children.Add(msgBox);
-
-            // Buttons
             var btnPanel = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-
             bool confirmed = false;
 
             var cancelBtn = new Button
             {
-                Content = preview.Blocked ? "Kapat" : "İptal",
-                Width = 95,
-                Height = 32,
-                Background = Brush("#252836"),
-                Foreground = Brush("#E2E8F0"),
-                BorderBrush = Brush("#363B4E"),
+                Content = preview.Blocked ? "Close" : "Cancel",
+                Width = 90,
+                Height = 28,
+                Background = Brush("#F2F2F2"),
+                Foreground = Brush("#333333"),
+                BorderBrush = Brush("#B5B5B5"),
                 BorderThickness = new Thickness(1),
                 Cursor = System.Windows.Input.Cursors.Hand
             };
@@ -149,11 +143,11 @@ namespace OpenDFT
             {
                 var okBtn = new Button
                 {
-                    Content = isDryRun ? "Simülasyonu Çalıştır" : "Onayla ve Çalıştır",
-                    Width = 150,
-                    Height = 32,
-                    Margin = new Thickness(10, 0, 0, 0),
-                    Background = Brush(preview.Risk == ActionRiskLevel.High ? "#DC2626" : "#007ACC"),
+                    Content = isDryRun ? "Simulate (Dry-Run)" : "Confirm & Run",
+                    Width = 135,
+                    Height = 28,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Background = Brush(preview.Risk == ActionRiskLevel.High ? "#D32F2F" : "#1575B8"),
                     Foreground = Brushes.White,
                     BorderThickness = new Thickness(0),
                     FontWeight = FontWeights.SemiBold,
@@ -163,8 +157,11 @@ namespace OpenDFT
                 btnPanel.Children.Add(okBtn);
             }
 
-            Grid.SetRow(btnPanel, 3);
-            root.Children.Add(btnPanel);
+            Grid.SetRow(btnPanel, 2);
+            body.Children.Add(btnPanel);
+
+            Grid.SetRow(body, 1);
+            root.Children.Add(body);
 
             win.Content = root;
             win.ShowDialog();

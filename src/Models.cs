@@ -17,17 +17,18 @@ namespace OpenDFT
         Fastboot
     }
 
-    public enum MainTab
+    public enum BrandTab
     {
         Xiaomi,
-        Samsung,
-        MediaTek,
         Qualcomm,
+        Huawei,
+        OppoRealme,
+        MediaTek,
+        Samsung,
+        Vivo,
         Unisoc,
-        AndroidAdb,
-        AppManager,
-        Partitions,
-        PortsUsb
+        Rockchip,
+        GooglePixel
     }
 
     public sealed class ToolsStatus
@@ -54,7 +55,7 @@ namespace OpenDFT
             get
             {
                 string name = !string.IsNullOrEmpty(Model) ? Model : (!string.IsNullOrEmpty(Device) ? Device : Serial);
-                return string.Format("{0} [{1}] ({2})", name, Serial, State);
+                return string.Format("{0}  [{1}]  ({2})", name, Serial, State);
             }
         }
     }
@@ -66,7 +67,7 @@ namespace OpenDFT
 
         public string DisplayLabel
         {
-            get { return string.Format("{0} ({1})", Serial, string.IsNullOrEmpty(Mode) ? "fastboot" : Mode); }
+            get { return string.Format("{0}  ({1})", Serial, string.IsNullOrEmpty(Mode) ? "fastboot" : Mode); }
         }
     }
 
@@ -78,6 +79,15 @@ namespace OpenDFT
         public string PnpDeviceId { get; set; }
         public string ComPort { get; set; }
         public string ChipHint { get; set; }
+        public string DisplayLabel
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(ComPort))
+                    return string.Format("{0} - {1} ({2})", ComPort, ChipHint, Name);
+                return string.Format("{0} - {1}", ChipHint, Name);
+            }
+        }
         public bool IsXiaomiMtpWithoutAdb
         {
             get
@@ -98,19 +108,36 @@ namespace OpenDFT
         public string Codename { get; set; }
         public string AndroidVersion { get; set; }
         public string SdkVersion { get; set; }
+        public string MiuiOrOsVersion { get; set; }
+        public string BuildId { get; set; }
+        public string IncrementalVersion { get; set; }
         public string SecurityPatch { get; set; }
-        public string BuildFingerprint { get; set; }
+        public string RegionSku { get; set; }
         public string Hardware { get; set; }
         public string Board { get; set; }
+        public string CpuAbi { get; set; }
         public string Bootloader { get; set; }
+        public string FlashLocked { get; set; }
+        public string VerifiedBootState { get; set; }
+        public string VbmetaState { get; set; }
         public string Baseband { get; set; }
+        public string SimState { get; set; }
+        public string OperatorName { get; set; }
         public string AbSlot { get; set; }
+        public string DynamicPartitions { get; set; }
+        public string EncryptionState { get; set; }
         public string Selinux { get; set; }
+        public string DisplayResolution { get; set; }
+        public string DisplayDensity { get; set; }
+        public string RamTotal { get; set; }
+        public string DataStorageSummary { get; set; }
         public string BatteryLevel { get; set; }
         public string BatteryStatus { get; set; }
         public string BatteryTemp { get; set; }
+        public string BatteryHealth { get; set; }
+        public string BatteryVoltage { get; set; }
+        public string UsbConfig { get; set; }
         public string RootStatus { get; set; }
-        public string ImeiStatus { get; set; }
     }
 
     public sealed class FastbootInfo
@@ -148,6 +175,20 @@ namespace OpenDFT
         public bool IsDisabled { get; set; }
     }
 
+    public sealed class DeviceModelSpec
+    {
+        public string Brand { get; set; }
+        public string MarketingName { get; set; }
+        public string ModelCode { get; set; }
+        public string Codename { get; set; }
+        public string Chipset { get; set; }
+        public string BootloaderKeys { get; set; }
+        public string DisplayText
+        {
+            get { return string.Format("{0} ({1})", MarketingName, Codename); }
+        }
+    }
+
     public sealed class SafeActionRequest
     {
         public string ActionId { get; set; }
@@ -158,6 +199,7 @@ namespace OpenDFT
         public string Partition { get; set; }
         public string LocalFilePath { get; set; }
         public string TargetSlot { get; set; }
+        public string ExtraArg { get; set; }
         public bool DryRun { get; set; }
     }
 

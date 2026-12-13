@@ -100,9 +100,17 @@ namespace OpenDFT
 
         public static void ParseDumpsysBattery(string output, out string level, out string status, out string temp)
         {
+            string h, v;
+            ParseDumpsysBatteryFull(output, out level, out status, out temp, out h, out v);
+        }
+
+        public static void ParseDumpsysBatteryFull(string output, out string level, out string status, out string temp, out string health, out string voltage)
+        {
             level = "-";
             status = "-";
             temp = "-";
+            health = "-";
+            voltage = "-";
             if (string.IsNullOrWhiteSpace(output)) return;
 
             var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -110,14 +118,33 @@ namespace OpenDFT
             {
                 string line = raw.Trim();
                 if (line.StartsWith("level:", StringComparison.OrdinalIgnoreCase))
+                {
                     level = line.Substring(6).Trim() + "%";
+                }
                 else if (line.StartsWith("status:", StringComparison.OrdinalIgnoreCase))
                 {
                     string code = line.Substring(7).Trim();
-                    if (code == "2") status = "Şarj Oluyor";
-                    else if (code == "3") status = "Deşarj";
-                    else if (code == "5") status = "Dolu";
+                    if (code == "2") status = "Charging";
+                    else if (code == "3") status = "Discharging";
+                    else if (code == "4") status = "Not charging";
+                    else if (code == "5") status = "Full";
                     else status = code;
+                }
+                else if (line.StartsWith("health:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = line.Substring(7).Trim();
+                    if (code == "2") health = "Good";
+                    else if (code == "3") health = "Overheat";
+                    else if (code == "4") health = "Dead";
+                    else if (code == "5") health = "Over Voltage";
+                    else if (code == "7") health = "Cold";
+                    else health = code;
+                }
+                else if (line.StartsWith("voltage:", StringComparison.OrdinalIgnoreCase))
+                {
+                    int mv;
+                    if (int.TryParse(line.Substring(8).Trim(), out mv))
+                        voltage = (mv / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " V";
                 }
                 else if (line.StartsWith("temperature:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -126,6 +153,35 @@ namespace OpenDFT
                         temp = (tenths / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + " °C";
                 }
             }
+        }
+
+        public static string ParseMemInfoTotal(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return "-";
+            var m = Regex.Match(output, @"MemTotal:\s+(\d+)\s+kB", RegexOptions.IgnoreCase);
+            if (!m.Success) return "-";
+            double kb;
+            if (double.TryParse(m.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out kb))
+            {
+                double gb = kb / (1024.0 * 1024.0);
+                return gb.ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+            }
+            return "-";
+        }
+
+        public static string ParseWmSize(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return "-";
+            var m = Regex.Match(output, @"Physical size:\s*([0-9]+x[0-9]+)", RegexOptions.IgnoreCase);
+            if (!m.Success) m = Regex.Match(output, @"([0-9]+x[0-9]+)");
+            return m.Success ? m.Groups[1].Value : "-";
+        }
+
+        public static string ParseWmDensity(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return "-";
+            var m = Regex.Match(output, @"(\d+)\s*$");
+            return m.Success ? m.Groups[1].Value + " dpi" : "-";
         }
 
         public static FastbootInfo ParseFastbootGetvarAll(string serial, string output)
