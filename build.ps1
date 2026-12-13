@@ -25,7 +25,8 @@ Write-Host "[2/3] Birim testleri derleniyor..." -ForegroundColor Cyan
 & $csc -nologo -target:exe -out:"tests\OpenDFT.Tests.exe" `
     -r:"$fx\System.Xml.dll" `
     -r:"$fx\System.Xml.Linq.dll" `
-    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "tests\Program.cs"
+    -r:"$fx\System.Management.dll" `
+    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DeviceService.cs" "tests\Program.cs"
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "[3/3] Birim testleri calistiriliyor..." -ForegroundColor Cyan

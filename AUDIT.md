@@ -1,0 +1,33 @@
+# OpenDFT işlem denetimi (2026-12-13)
+
+Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış alanları açıkça kaydeder. Uygulamanın derlenmesi veya örnek ayrıştırıcı testlerinin geçmesi, belirli bir telefondaki modem yazımını doğrulamaz.
+
+| Görünüm / işlem | Mevcut uygulama | Canlı cihazla doğrulama |
+| --- | --- | --- |
+| `Read Info [adb]` | `getprop`, pil, depolama ve diğer ADB okumalarını özetler | Gerekli |
+| `Read Info [Diag]` | Qualcomm COM portuna DIAG sürüm isteği gönderir; ADB varsa radyo özetini ayrıca okur | Gerekli; tam DIAG NV okuması değildir |
+| `Enable Diag` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister | Gerekli; üretici USB yapılandırması izin vermeyebilir |
+| `Enable Diag(No Root)` | Sürüme göre dialer kodunu açar; sağ tık menüsünde kullanıcıdan seçilen yerel MiDiag APK kurulumu bulunur | Gerekli; APK sağlanmaz veya otomatik indirilmez |
+| `QCN Tool` | Dosya boyutu ve SHA-256 kontrolü; radyo/port tanısı | QCN okuma/yazma ve IMEI düzenleme yok |
+| Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |
+| `Make Root` | Kernel, gerçek `init_boot` varlığı, slot, root ve kilit durumunu analiz eder; `fastboot boot` yalnızca Fastboot kilidi açık raporlarsa çalışır | Uyumlu imaj ve cihaz desteği gerekir |
+| `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
+
+## Redmi Note 12 5G (`sunstone`)
+
+Xiaomi'nin [ürün sayfası](https://www.mi.com/in/product/redmi-note-12-5g/specs/) Snapdragon 4 Gen 1 yongasını, [kılavuzu](https://alsgp0.fds.api.xiaomi.com/gl123/Redmi/Redmi%20Note%2012%205G/%E9%87%8F%E4%BA%A7/_M17_%E5%85%A5%E9%97%A8%E6%8C%87%E5%8D%97_en%20ar%20HK_A_20221117.pdf) 22111317G modelini doğrular. `sunstone` aygıt kataloğuna eklendi. `init_boot` hedefi mevcut Android sürümünden tahmin edilmez; cihazın bölüm tablosundan okunur. [AOSP](https://source.android.com/docs/core/architecture/partitions/generic-boot) bu bölümün Android 13 ile **piyasaya çıkan** cihazlarda kullanıldığını belirtir.
+
+Kilitli bootloader için genel bir “temp unlock” Fastboot komutu yoktur. [Xiaomi'nin resmî açıklaması](https://www.mi.com/uk/support/faq/details/KA-07238/) hesap ve cihaz yetkilendirme akışını tarif eder. OpenDFT kilit atlatma veya çekirdek istismarı çalıştırmaz; kilitliyken `fastboot boot` engellenir.
+
+## DIAG APK ve NV/QCN
+
+DFT Pro ile ilişkilendirilen `midiag.apk` hakkındaki kamuya açık açıklamalar ağırlıkla Android 11–12 / eski MIUI sürümlerinden söz eder; [HyperOS 2 hakkındaki saha raporu](https://www.ceptelefonutamirkursu.com/cep_tamir_kursu/hyper-os-2-0-android-14-15-cihazlarda-midiag-apk-calismiyor.html) uyumluluğun genel olmadığını bildirir. Bu yüzden OpenDFT üçüncü taraf APK'yı paketlemez veya internetten indirmez. Kullanıcının seçtiği yerel APK, mevcut ADB kurulum onayından geçer.
+
+[Qualcomm DIAG protokolü](https://github.com/P1sec/QCSuper/blob/master/docs/The%20Diag%20protocol.md) NV/EFS komutları içerir; QCN dosyasını bir blok bölümüne `dd` ile yazmak doğru bir geri yükleme yöntemi değildir. MediaTek `nvram`/`nvdata` ayrı bölüm ve erişim yöntemleri gerektirir. İnternetten alınmış başka telefona ait dosya, aynı cihazın fabrika yedeği sayılmaz. Bu nedenle mevcut kodda QCN/NVDATA yazıcısı veya serbest IMEI değiştirici yoktur.
+
+## Sonraki teknik kapılar
+
+1. Gerçek cihaz ve **aynı cihazdan alınmış** QCN veya NVRAM yedeği ile cihaz kimliği eşleştirmesi.
+2. Format ayrıştırıcısı için sahici test dosyaları ve değişiklik sonrası tekrar okuma doğrulaması.
+3. DIAG, EFS ve MediaTek BROM/Meta yazma işlemlerinin her model/OS sürümünde ayrı doğrulanması.
+4. `STOP` iptalinin uzun ADB/Fastboot işlemleri üzerinde canlı cihazla doğrulanması.

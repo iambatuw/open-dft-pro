@@ -106,7 +106,7 @@ namespace OpenDFT
             _autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
             _autoTimer.Tick += async (s, e) =>
             {
-                if (_autoCheck != null && _autoCheck.IsChecked == true && !_isScanning && !_isBusy)
+                if (_autoCheck != null && _autoCheck.IsChecked == true && !_isScanning && !_isBusy && !_service.IsCancelled)
                     await RefreshAllConnectionsAsync(quiet: true);
             };
 
@@ -245,8 +245,8 @@ namespace OpenDFT
             var stopContent = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             stopContent.Children.Add(new TextBlock { Text = "✕ ", Foreground = B("#E53935"), FontWeight = FontWeights.Bold, FontSize = 10 });
             stopContent.Children.Add(new TextBlock { Text = "STOP", Foreground = Brushes.White, FontSize = 11 });
-            _stopBtn = new Button { Content = stopContent, Height = 23, Style = StyleSlate };
-            _stopBtn.Click += (s, e) => { _isBusy = false; _progressBar.IsIndeterminate = false; _progressBar.Value = 0; if (_progressText != null) _progressText.Text = ""; AppendLog("#D32F2F", "Operation halted by user."); };
+            _stopBtn = new Button { Content = stopContent, Height = 23, Style = StyleSlate, IsEnabled = false };
+            _stopBtn.Click += (s, e) => { _service.CancelCurrentOperation(); _stopBtn.IsEnabled = false; AppendLog("#D32F2F", "Stopping current operation..."); };
             Grid.SetColumn(_stopBtn, 2);
             row0.Children.Add(_stopBtn);
             Grid.SetRow(row0, 0);
@@ -510,7 +510,7 @@ namespace OpenDFT
             {
                 if (scanDiag.IsChecked == true) await RefreshAllConnectionsAsync(quiet: false);
                 else if (_qcomProtoCombo.SelectedIndex == 3) await ReadFullFastbootAsync();
-                else if (readDiag.IsChecked == true || _qcomProtoCombo.SelectedIndex == 1) await ReadRadioDiagAsync();
+                else if (readDiag.IsChecked == true || _qcomProtoCombo.SelectedIndex == 1) await ReadRadioDiagAsync(requireDiag: true);
                 else await ReadFullInfoAdbAsync();
             };
             repairStack.Children.Add(start);
@@ -526,10 +526,16 @@ namespace OpenDFT
             var gbTools = CreateDftGroupBox("Tools");
             var g1 = CreateTwoColumnBlueGrid();
             AddGridBtn(g1, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync());
-            AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync());
+            AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(requireDiag: true));
             AddGridBtn(g1, 1, 0, "Enable Diag", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
             AddGridBtn(g1, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"));
-            AddGridBtn(g1, 2, 0, "Enable Diag(No Root)", async () => await RunGuardedAdbAction("adb_enable_diag_dialer", "Enable Diag(No Root) Dialer"));
+            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root)", async () => await EnableXiaomiDiagNoRootAsync());
+            noRootDiag.ToolTip = "Opens a device-specific DIAG dialer code. Right-click to install a local MiDiag APK.";
+            var noRootMenu = new ContextMenu();
+            AddMenuItem(noRootMenu, "Install local MiDiag APK...", async () => await InstallLocalMiDiagAsync());
+            AddMenuItem(noRootMenu, "Open *#*#717717#*#*", async () => await RunGuardedAdbAction("adb_enable_diag_dialer", "Open Xiaomi DIAG dialer"));
+            AddMenuItem(noRootMenu, "Open *#*#73694364#*#*", async () => await RunGuardedAdbAction("adb_enable_diag_hyperos_dialer", "Open HyperOS DIAG dialer"));
+            noRootDiag.ContextMenu = noRootMenu;
 
             var rebootBtn = CreateDftBlueButton("Reboot Options  ▾", 25);
             rebootBtn.Margin = new Thickness(0, 0, 0, 4);
@@ -1322,7 +1328,7 @@ namespace OpenDFT
             });
 
             var g = CreateTwoColumnBlueGrid();
-            AddGridBtn(g, 0, 0, "Read DIAG / Radio Status", async () => await ReadRadioDiagAsync());
+            AddGridBtn(g, 0, 0, "Read DIAG / Radio Status", async () => await ReadRadioDiagAsync(requireDiag: true));
             AddGridBtn(g, 0, 1, "Select QCN / xQCN Backup", () =>
             {
                 var dlg = new OpenFileDialog { Filter = "Qualcomm QCN (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
@@ -1542,7 +1548,7 @@ namespace OpenDFT
             return new Button { Content = text, Height = height, Style = StyleBlue, FontSize = 11, Padding = new Thickness(6, 1, 6, 1) };
         }
 
-        private static void AddGridBtn(Grid g, int row, int col, string text, Action onClick)
+        private static Button AddGridBtn(Grid g, int row, int col, string text, Action onClick)
         {
             while (g.RowDefinitions.Count <= row) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var btn = CreateDftBlueButton(text, 25);
@@ -1550,6 +1556,7 @@ namespace OpenDFT
             btn.Click += (s, e) => onClick();
             Grid.SetRow(btn, row); Grid.SetColumn(btn, col == 0 ? 0 : 2);
             g.Children.Add(btn);
+            return btn;
         }
 
         private static void AddMenuItem(ContextMenu menu, string header, Action onClick)
@@ -1570,20 +1577,25 @@ namespace OpenDFT
                 var comT = Task.Run(() => _service.ListComPorts());
                 await Task.WhenAll(adbT, fbT, comT);
 
-                bool changed = adbT.Result.Count != _adbDevices.Count || fbT.Result.Count != _fastbootDevices.Count || comT.Result.Count != _comPorts.Count;
+                bool changed = !adbT.Result.Select(d => d.Serial + ":" + d.State).SequenceEqual(_adbDevices.Select(d => d.Serial + ":" + d.State)) ||
+                               !fbT.Result.Select(d => d.Serial).SequenceEqual(_fastbootDevices.Select(d => d.Serial)) ||
+                               !comT.Result.Select(d => d.PnpDeviceId + ":" + d.ComPort).SequenceEqual(_comPorts.Select(d => d.PnpDeviceId + ":" + d.ComPort));
+                string previousAdbSerial = SelectedAdbSerial();
+                string previousPortLabel = _portCombo.SelectedItem as string;
                 _adbDevices = adbT.Result; _fastbootDevices = fbT.Result; _comPorts = comT.Result;
 
-                int prevAdb = _adbCombo.SelectedIndex;
                 _adbCombo.Items.Clear();
                 if (_adbDevices.Count == 0) _adbCombo.Items.Add("No ADB Device");
                 else foreach (var d in _adbDevices) _adbCombo.Items.Add(d.DisplayLabel);
-                _adbCombo.SelectedIndex = (prevAdb >= 0 && prevAdb < _adbCombo.Items.Count) ? prevAdb : 0;
+                int adbIndex = _adbDevices.FindIndex(d => d.Serial == previousAdbSerial);
+                _adbCombo.SelectedIndex = adbIndex >= 0 ? adbIndex : 0;
 
                 _portCombo.Items.Clear();
                 foreach (var f in _fastbootDevices) _portCombo.Items.Add("[FASTBOOT] " + f.DisplayLabel);
                 foreach (var c in _comPorts) _portCombo.Items.Add(c.DisplayLabel);
                 if (_portCombo.Items.Count == 0) _portCombo.Items.Add("No Fastboot / COM / USB Port");
-                _portCombo.SelectedIndex = 0;
+                int portIndex = previousPortLabel == null ? -1 : _portCombo.Items.IndexOf(previousPortLabel);
+                _portCombo.SelectedIndex = portIndex >= 0 ? portIndex : 0;
 
                 bool xiaomiMtp = _adbDevices.Count == 0 && _comPorts.Any(p => p.IsXiaomiMtpWithoutAdb);
                 if (_xiaomiMtpBanner != null) _xiaomiMtpBanner.Visibility = xiaomiMtp ? Visibility.Visible : Visibility.Collapsed;
@@ -1608,7 +1620,9 @@ namespace OpenDFT
         private string SelectedFastbootSerial()
         {
             if (_fastbootDevices.Count == 0) return null;
-            return _fastbootDevices[0].Serial;
+            int index = _portCombo.SelectedIndex;
+            if (index >= 0 && index < _fastbootDevices.Count) return _fastbootDevices[index].Serial;
+            return _fastbootDevices.Count == 1 ? _fastbootDevices[0].Serial : null;
         }
 
         private string SelectedPackageName()
@@ -1681,32 +1695,42 @@ namespace OpenDFT
 
             var sw = Stopwatch.StartNew();
             StartOperationRaw("Connecting via Fastboot [" + serial + "]...");
-            var info = await Task.Run(() => _service.ReadFastbootInfo(serial));
-            sw.Stop();
-
-            AppendLogField("Product", info.Product ?? "-");
-            AppendLogField("Variant", info.Variant ?? "-");
-            AppendLogField("Unlocked", info.BootloaderUnlocked ?? "-");
-            AppendLogField("Secure", info.Secure ?? "-");
-            AppendLogField("Current Slot", string.Format("{0} (Count: {1})", info.CurrentSlot ?? "-", info.SlotCount ?? "-"));
-            AppendLogField("Anti-Rollback", info.AntiVersion ?? "-");
-            foreach (var kv in info.RawVars.Take(25)) AppendLogField("var." + kv.Key, kv.Value);
-            AppendLogRaw("#444444", string.Format("Elapsed time : {0:00}:{1:00}", sw.Elapsed.Minutes, sw.Elapsed.Seconds));
-            AppendLogRaw("#1B8A5A", "Operation: Read Info [Fastboot] [Success]");
-            EndOperation();
+            try
+            {
+                var info = await Task.Run(() => _service.ReadFastbootInfo(serial));
+                sw.Stop();
+                AppendLogField("Product", info.Product ?? "-");
+                AppendLogField("Variant", info.Variant ?? "-");
+                AppendLogField("Unlocked", info.BootloaderUnlocked ?? "-");
+                AppendLogField("Secure", info.Secure ?? "-");
+                AppendLogField("Current Slot", string.Format("{0} (Count: {1})", info.CurrentSlot ?? "-", info.SlotCount ?? "-"));
+                AppendLogField("Anti-Rollback", info.AntiVersion ?? "-");
+                foreach (var kv in info.RawVars.Take(25)) AppendLogField("var." + kv.Key, kv.Value);
+                AppendLogRaw("#444444", string.Format("Elapsed time : {0:00}:{1:00}", sw.Elapsed.Minutes, sw.Elapsed.Seconds));
+                AppendLogRaw("#1B8A5A", "Operation: Read Info [Fastboot] [Success]");
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Fastboot read failed: " + ex.Message); }
+            finally { EndOperation(); }
         }
 
-        private async Task ReadRadioDiagAsync()
+        private async Task ReadRadioDiagAsync(bool requireDiag = false)
         {
             string serial = SelectedAdbSerial();
-            ComPortInfo selectedPort = _portCombo.SelectedIndex >= 0 && _portCombo.SelectedIndex < _comPorts.Count
-                ? _comPorts[_portCombo.SelectedIndex] : null;
+            int comIndex = _portCombo.SelectedIndex - _fastbootDevices.Count;
+            ComPortInfo selectedPort = comIndex >= 0 && comIndex < _comPorts.Count
+                ? _comPorts[comIndex] : null;
             ComPortInfo diagPort = selectedPort != null && selectedPort.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(selectedPort.ComPort)
                 ? selectedPort : _comPorts.FirstOrDefault(p => p.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(p.ComPort));
+            if (requireDiag && diagPort == null)
+            {
+                AppendLogRaw("#D32F2F", "Read Info [Diag] requires a Qualcomm DIAG COM port. Scan PORT after enabling DIAG on the phone.");
+                return;
+            }
             if (diagPort != null)
             {
                 var probe = await Task.Run(() => DiagPortProbe.ReadVersion(diagPort.ComPort));
                 AppendLogRaw(probe.Success ? "#1B8A5A" : "#D32F2F", probe.Success ? probe.Stdout : probe.Error);
+                if (requireDiag && !probe.Success) return;
             }
             if (serial == null)
             {
@@ -1720,12 +1744,36 @@ namespace OpenDFT
             }
 
             StartOperationRaw("Reading Radio / Baseband / Telephony...");
-            var report = await Task.Run(() => _service.RefreshRadioDiagnostics(serial));
-            AppendLogRaw(ColBluePrimary, "=== Radio / Baseband / SIM Telemetry ===");
-            foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                AppendLogRaw("#222222", l);
-            AppendLogRaw("#1B8A5A", "Operation: Read Info [ADB Radio] [Success]");
-            EndOperation();
+            try
+            {
+                var report = await Task.Run(() => _service.RefreshRadioDiagnostics(serial));
+                AppendLogRaw(ColBluePrimary, "=== Radio / Baseband / SIM Telemetry ===");
+                foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    AppendLogRaw("#222222", l);
+                AppendLogRaw("#1B8A5A", "Operation: Read Info [ADB Radio] [Success]");
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Radio read failed: " + ex.Message); }
+            finally { EndOperation(); }
+        }
+
+        private async Task EnableXiaomiDiagNoRootAsync()
+        {
+            string serial = SelectedAdbSerial();
+            if (serial == null) { AppendLog("#D32F2F", "Connect an ADB device before opening a DIAG dialer code."); return; }
+            var os = await Task.Run(() => _service.ReadRawShellDiagnostic(serial, "getprop ro.mi.os.version.name", 5000));
+            string version = (os.Stdout ?? "").Trim();
+            bool newerHyperOs = System.Text.RegularExpressions.Regex.IsMatch(version, @"^(?:OS)?[23]\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            AppendLogRaw(ColBluePrimary, "Xiaomi OS: " + (version.Length == 0 ? "Unknown" : version));
+            await RunGuardedAdbAction(newerHyperOs ? "adb_enable_diag_hyperos_dialer" : "adb_enable_diag_dialer",
+                newerHyperOs ? "Open HyperOS DIAG code" : "Open Xiaomi DIAG code");
+            AppendLogRaw("#555555", "If the port does not appear, check the phone's dialer screen and scan COM ports. A local MiDiag APK can be selected from this button's right-click menu.");
+        }
+
+        private async Task InstallLocalMiDiagAsync()
+        {
+            var dialog = new OpenFileDialog { Filter = "Android APK (*.apk)|*.apk", Title = "Select your local MiDiag APK" };
+            if (dialog.ShowDialog() == true)
+                await RunGuardedAdbAction("adb_install_apk", "Install selected DIAG helper APK", localFile: dialog.FileName);
         }
 
         private async Task RunTempRootAnalysisAsync()
@@ -1734,11 +1782,15 @@ namespace OpenDFT
             if (serial == null) { AppendLog("#D32F2F", "Connect device with ADB to analyze Temp Root / GKI."); return; }
 
             StartOperationRaw("Analyzing Kernel GKI, Bootloader & Temp Root suitability...");
-            var report = await Task.Run(() => _service.ReadTempRootAnalysis(serial));
-            AppendLogRaw(ColBluePrimary, "=== Make Root / Temp Root Suitability ===");
-            foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) AppendLogRaw("#222222", l);
-            AppendLogRaw("#1B8A5A", "Operation: Temp Root Check [Success]");
-            EndOperation();
+            try
+            {
+                var report = await Task.Run(() => _service.ReadTempRootAnalysis(serial));
+                AppendLogRaw(ColBluePrimary, "=== Make Root / Temp Root Suitability ===");
+                foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) AppendLogRaw("#222222", l);
+                AppendLogRaw("#1B8A5A", "Operation: Temp Root Check [Success]");
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Temp Root analysis failed: " + ex.Message); }
+            finally { EndOperation(); }
         }
 
         private async Task DisableXiaomiUpdatesAsync()
@@ -1925,10 +1977,14 @@ namespace OpenDFT
                 return;
             }
             StartOperationRaw(req.Title + "...");
-            var res = await Task.Run(() => _service.ExecuteSafeAction(req));
-            if (res.Success) AppendLogRaw("#1B8A5A", string.IsNullOrEmpty(res.Stdout) ? req.Title + " -> OK" : res.Stdout);
-            else AppendLogRaw("#D32F2F", !string.IsNullOrEmpty(res.Error) ? res.Error : res.Stderr);
-            EndOperation();
+            try
+            {
+                var res = await Task.Run(() => _service.ExecuteSafeAction(req));
+                if (res.Success) AppendLogRaw("#1B8A5A", string.IsNullOrEmpty(res.Stdout) ? req.Title + " -> OK" : res.Stdout);
+                else AppendLogRaw("#D32F2F", !string.IsNullOrEmpty(res.Error) ? res.Error : res.Stderr);
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Operation failed: " + ex.Message); }
+            finally { EndOperation(); }
         }
 
         private void OpenDriverDiagnostics()
@@ -2037,7 +2093,9 @@ namespace OpenDFT
 
         private void StartOperationRaw(string msg, bool isHeader = false)
         {
+            _service.BeginOperation();
             _isBusy = true;
+            _stopBtn.IsEnabled = true;
             _progressBar.IsIndeterminate = true;
             _progressText.Foreground = B("#111111");
             _progressText.Text = "Running...";
@@ -2046,11 +2104,14 @@ namespace OpenDFT
 
         private void EndOperation()
         {
+            bool cancelled = _service.IsCancelled;
             _isBusy = false;
+            _stopBtn.IsEnabled = false;
             _progressBar.IsIndeterminate = false;
-            _progressBar.Value = 100;
+            _progressBar.Value = cancelled ? 0 : 100;
             _progressText.Foreground = Brushes.White;
-            _progressText.Text = "100%";
+            _progressText.Text = cancelled ? "Stopped" : "100%";
+            _service.BeginOperation();
         }
     }
 }

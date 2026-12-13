@@ -124,6 +124,14 @@ namespace OpenDFT.Tests
                 });
                 Assert(!diagDial.Blocked && diagDial.DisplayCommand.Contains("717717"), "Allows adb_enable_diag_dialer");
 
+                var hyperDiag = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "adb_enable_diag_hyperos_dialer",
+                    Mode = ActionTargetMode.Adb,
+                    Serial = "A51FB9C9"
+                });
+                Assert(!hyperDiag.Blocked && hyperDiag.DisplayCommand.Contains("73694364"), "Allows HyperOS DIAG dialer code");
+
                 var samDl = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                 {
                     ActionId = "adb_reboot_download",
@@ -205,11 +213,24 @@ namespace OpenDFT.Tests
                 "  0x00000020: 00320031 00000033                   '1.2.3...'        )";
             Assert(OutputParsers.ParseBinderParcelString(sampleParcel) == "861234567890123", "ParseBinderParcelString decodes 15-digit IMEI");
             Assert(OutputParsers.ParseBinderParcelString("Result: Parcel(00000000 SecurityException: requires READ_PRIVILEGED_PHONE_STATE)") == null, "ParseBinderParcelString handles SecurityException");
+            Assert(OutputParsers.IsValidImei("490154203237518") && !OutputParsers.IsValidImei("490154203237519") && !OutputParsers.IsValidImei("00000000000000"), "IMEI checksum validation rejects corrupt identifiers");
 
             Assert(DiagPortProbe.Crc16(System.Text.Encoding.ASCII.GetBytes("123456789")) == 0x906E, "Qualcomm DIAG uses CRC-16/X25");
             var diagFrame = DiagPortProbe.Encode(new byte[] { 0x00, 0x7d, 0x7e, 0x42 });
             var diagDecoded = DiagPortProbe.Decode(diagFrame);
             Assert(diagDecoded != null && diagDecoded.Length == 4 && diagDecoded[1] == 0x7d && diagDecoded[2] == 0x7e, "Qualcomm DIAG frame escapes and decodes payload");
+
+            Assert(DeviceService.RootAccessGranted(new ActionResult { Success = true, Stdout = "0\r\n" }), "Root probe accepts uid 0");
+            Assert(!DeviceService.RootAccessGranted(new ActionResult { Success = true, Stdout = "/system/xbin/su" }) &&
+                   !DeviceService.RootAccessGranted(new ActionResult { Success = false, Stdout = "0" }), "Root probe rejects binary presence and failed commands");
+            var cancelService = new DeviceService();
+            cancelService.CancelCurrentOperation();
+            bool cancelSet = cancelService.IsCancelled;
+            cancelService.BeginOperation();
+            Assert(cancelSet && !cancelService.IsCancelled, "Operation cancellation state resets for next action");
+
+            var sunstone = DeviceDatabase.FilterModels("Xiaomi", "sunstone");
+            Assert(sunstone.Count == 1 && sunstone[0].ModelCode == "22111317G", "Redmi Note 12 5G sunstone is in the device catalog");
 
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);

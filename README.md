@@ -1,6 +1,6 @@
 # OpenDFT v4.0
 
-**OpenDFT**, Android cihazlar için geliştirilmiş **açık kaynaklı, virüssüz ve Native C# WPF** tabanlı çoklu marka servis, tanılama ve yazılım inceleme aracıdır (**~215 KB** tek parça `.exe`).
+**OpenDFT**, Android cihazlar için geliştirilmiş açık kaynaklı, Native C# WPF tabanlı çoklu marka servis, tanılama ve yazılım inceleme aracıdır. Desteklenen işlemler ve sınırları için [işlem denetimine](AUDIT.md) bakın.
 
 ---
 
@@ -19,6 +19,8 @@
   - Qualcomm DIAG COM portunda sürüm sorgusu yerel C# HDLC/CRC-16 koduyla yapılır; ADB radyo özeti ayrıca gösterilir.
 - **Xiaomi Fastboot**: `Services` ve `Fastboot Flash` görünümünde firmware klasöründeki `.img/.bin/.elf` dosyaları listelenir. Tek `.img` dosyası, mevcut bölüm güvenliği ve kullanıcı onayından sonra flash edilebilir.
 - **QCN dosya kontrolü**: Seçilen `.qcn/.xqcn` dosyasının boyutu ve SHA-256 özeti gösterilir.
+- **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
+- **Xiaomi DIAG seçenekleri**: `Enable Diag(No Root)` bağlı cihazdaki HyperOS sürümüne göre dialer kodunu açar. Sağ tık menüsü kullanıcı tarafından seçilen yerel MiDiag APK'nın ADB ile kurulmasına izin verir; uygulama APK indirmez veya paketlemez.
 - **Temp Root & Make Root Analizi (`Auto with adb`)**:
   - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
 
@@ -38,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (37 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
+- `tests\OpenDFT.Tests.exe` (43 adet güvenlik, ayrıştırıcı ve veritabanı birim testi)
 
 ## Güvenlik araştırması referansları
 

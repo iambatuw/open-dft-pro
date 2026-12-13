@@ -13,6 +13,28 @@ namespace OpenDFT
     {
         private string _adbPath;
         private string _fastbootPath;
+        private readonly object _processGate = new object();
+        private Process _activeProcess;
+        private volatile bool _cancelRequested;
+
+        public bool IsCancelled { get { return _cancelRequested; } }
+
+        public void BeginOperation() { _cancelRequested = false; }
+
+        public void CancelCurrentOperation()
+        {
+            _cancelRequested = true;
+            lock (_processGate)
+            {
+                if (_activeProcess != null)
+                    try { if (!_activeProcess.HasExited) _activeProcess.Kill(); } catch { }
+            }
+        }
+
+        private void ThrowIfCancelled()
+        {
+            if (_cancelRequested) throw new OperationCanceledException("Operation cancelled by user.");
+        }
 
         public DeviceService()
         {
@@ -60,8 +82,9 @@ namespace OpenDFT
             return "\"" + arg.Replace("\"", "\\\"") + "\"";
         }
 
-        private static ActionResult RunProcess(string exePath, IEnumerable<string> args, int timeoutMs = 20000)
+        private ActionResult RunProcess(string exePath, IEnumerable<string> args, int timeoutMs = 20000)
         {
+            if (_cancelRequested) return new ActionResult { Success = false, ExitCode = -1, Error = "Operation cancelled by user." };
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
             {
                 return new ActionResult
@@ -92,14 +115,18 @@ namespace OpenDFT
 
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
+            Process running = null;
 
             try
             {
                 using (var proc = new Process { StartInfo = psi })
                 {
+                    running = proc;
                     proc.OutputDataReceived += (s, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
                     proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
                     proc.Start();
+                    lock (_processGate) _activeProcess = proc;
+                    if (_cancelRequested) { try { proc.Kill(); } catch { } }
                     proc.BeginOutputReadLine();
                     proc.BeginErrorReadLine();
 
@@ -117,6 +144,8 @@ namespace OpenDFT
                     }
 
                     proc.WaitForExit();
+                    if (_cancelRequested)
+                        return new ActionResult { Success = false, ExitCode = -1, Error = "Operation cancelled by user." };
                     return new ActionResult
                     {
                         Success = proc.ExitCode == 0,
@@ -135,6 +164,11 @@ namespace OpenDFT
                     ExitCode = -1,
                     Error = ex.Message
                 };
+            }
+            finally
+            {
+                lock (_processGate)
+                    if (ReferenceEquals(_activeProcess, running)) _activeProcess = null;
             }
         }
 
@@ -229,6 +263,8 @@ namespace OpenDFT
             string s = SafetyGuard.SanitizeSerial(serial);
             var propRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getprop" }, 10000);
             var props = OutputParsers.ParseGetprop(propRes.Stdout);
+            if (!propRes.Success || props.Count == 0)
+                throw new IOException("ADB getprop failed: " + (propRes.Error ?? "No device properties returned."));
 
             var batRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys", "battery" }, 8000);
             string bLevel, bStatus, bTemp, bHealth, bVolt;
@@ -239,7 +275,7 @@ namespace OpenDFT
             var wmDenRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "wm density" }, 5000);
             var dfDataRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "df -h /data" }, 5000);
             var seRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getenforce" }, 5000);
-            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which su" }, 5000);
+            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "su -c 'id -u'" }, 5000);
             var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
 
             var dfParts = OutputParsers.ParseDfPartitions(dfDataRes.Stdout);
@@ -258,7 +294,8 @@ namespace OpenDFT
             if (string.IsNullOrEmpty(slotClean)) slotClean = "A-Only";
 
             string imei1, imei2;
-            ReadReadOnlyImeiViaAdb(s, props, suRes.Success && !string.IsNullOrEmpty(suRes.Stdout), out imei1, out imei2);
+            ReadReadOnlyImeiViaAdb(s, props, RootAccessGranted(suRes), out imei1, out imei2);
+            ThrowIfCancelled();
 
             return new DeviceDetailedInfo
             {
@@ -299,7 +336,7 @@ namespace OpenDFT
                 BatteryHealth = bHealth,
                 BatteryVoltage = bVolt,
                 UsbConfig = FirstProp(props, new[] { "sys.usb.config", "persist.sys.usb.config" }, "-"),
-                RootStatus = (suRes.Success && !string.IsNullOrEmpty(suRes.Stdout)) ? "Granted" : "Denied",
+                RootStatus = RootAccessGranted(suRes) ? "Granted" : "Denied",
                 SamsungCsc = FirstProp(props, new[] { "ro.csc.sales_code", "ril.sales_code" }, "-"),
                 KnoxWarrantyBit = FirstProp(props, new[] { "ro.boot.warranty_bit", "ro.warranty_bit" }, "-"),
                 OneUiVersion = oneUiLabel,
@@ -319,19 +356,28 @@ namespace OpenDFT
             };
         }
 
+        public static bool RootAccessGranted(ActionResult result)
+        {
+            return result != null && result.Success && string.Equals((result.Stdout ?? "").Trim(), "0", StringComparison.Ordinal);
+        }
+
         private void ReadReadOnlyImeiViaAdb(string serial, Dictionary<string, string> props, bool hasRoot, out string imei1, out string imei2)
         {
             imei1 = FirstProp(props, new[] { "persist.radio.imei", "ro.ril.oem.imei" }, "");
             imei2 = FirstProp(props, new[] { "persist.radio.imei1", "ro.ril.oem.imei2" }, "");
+            if (!OutputParsers.IsValidImei(imei1)) imei1 = "";
+            if (!OutputParsers.IsValidImei(imei2)) imei2 = "";
 
             if (string.IsNullOrEmpty(imei1))
             {
                 var r1 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 4 i32 0 s16 com.android.shell" }, 4000);
                 imei1 = OutputParsers.ParseBinderParcelString(r1.Stdout) ?? "";
+                if (!OutputParsers.IsValidImei(imei1)) imei1 = "";
                 if (string.IsNullOrEmpty(imei1))
                 {
                     var r1Alt = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 1 s16 com.android.shell" }, 4000);
                     imei1 = OutputParsers.ParseBinderParcelString(r1Alt.Stdout) ?? "";
+                    if (!OutputParsers.IsValidImei(imei1)) imei1 = "";
                 }
             }
 
@@ -339,14 +385,20 @@ namespace OpenDFT
             {
                 var r2 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "service call iphonesubinfo 4 i32 1 s16 com.android.shell" }, 4000);
                 imei2 = OutputParsers.ParseBinderParcelString(r2.Stdout) ?? "";
+                if (!OutputParsers.IsValidImei(imei2)) imei2 = "";
             }
 
             if (string.IsNullOrEmpty(imei1) && hasRoot)
             {
                 var rr1 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "su -c 'service call iphonesubinfo 4 i32 0 s16 com.android.shell'" }, 4000);
                 imei1 = OutputParsers.ParseBinderParcelString(rr1.Stdout) ?? "";
+                if (!OutputParsers.IsValidImei(imei1)) imei1 = "";
+            }
+            if (string.IsNullOrEmpty(imei2) && hasRoot)
+            {
                 var rr2 = RunProcess(_adbPath, new[] { "-s", serial, "shell", "su -c 'service call iphonesubinfo 4 i32 1 s16 com.android.shell'" }, 4000);
                 imei2 = OutputParsers.ParseBinderParcelString(rr2.Stdout) ?? "";
+                if (!OutputParsers.IsValidImei(imei2)) imei2 = "";
             }
 
             if (string.IsNullOrEmpty(imei1)) imei1 = "Protected (Needs Diag Port / Security Debugging)";
@@ -369,7 +421,12 @@ namespace OpenDFT
             string s = SafetyGuard.SanitizeSerial(serial);
             var res = RunProcess(_fastbootPath, new[] { "-s", s, "getvar", "all" }, 10000);
             string combined = (res.Stdout ?? "") + "\n" + (res.Stderr ?? "");
-            return OutputParsers.ParseFastbootGetvarAll(s, combined);
+            var info = OutputParsers.ParseFastbootGetvarAll(s, combined);
+            if (info.RawVars.Count == 0 || (string.IsNullOrWhiteSpace(info.Product) &&
+                string.IsNullOrWhiteSpace(info.BootloaderUnlocked) && string.IsNullOrWhiteSpace(info.CurrentSlot)))
+                throw new IOException("Fastboot getvar failed: " + (res.Error ?? "No variables returned."));
+            ThrowIfCancelled();
+            return info;
         }
 
         public List<PartitionInfo> ListPartitions(string serial)
@@ -451,8 +508,10 @@ namespace OpenDFT
             string s = SafetyGuard.SanitizeSerial(serial);
             var propsRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getprop" }, 8000);
             var props = OutputParsers.ParseGetprop(propsRes.Stdout);
+            if (!propsRes.Success || props.Count == 0)
+                throw new IOException("ADB getprop failed: " + (propsRes.Error ?? "No device properties returned."));
             var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
-            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which su" }, 5000);
+            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "su -c 'id -u'" }, 5000);
             var magiskRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "magisk -v" }, 5000);
             var initBootRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "ls /dev/block/by-name/init_boot* 2>/dev/null || echo none" }, 5000);
 
@@ -462,11 +521,13 @@ namespace OpenDFT
             string slotSuffix = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "none");
             bool usesInitBoot = initBootRes.Success && (initBootRes.Stdout ?? "").Contains("/init_boot");
             string kernel = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim();
-            string suState = (suRes.Success && !string.IsNullOrWhiteSpace(suRes.Stdout)) ? "Root Active (" + suRes.Stdout.Trim() + ")" : "Not Rooted";
+            string suState = RootAccessGranted(suRes) ? "Root Granted (uid 0)" : "Root Not Granted";
             string magiskVer = (magiskRes.Success && !string.IsNullOrWhiteSpace(magiskRes.Stdout)) ? magiskRes.Stdout.Trim() : "None detected";
             string targetPart = usesInitBoot ? "init_boot" : "boot (verify device layout)";
+            bool sunstone = string.Equals(FirstProp(props, new[] { "ro.product.device", "ro.product.vendor.device" }, ""), "sunstone", StringComparison.OrdinalIgnoreCase);
 
             var sb = new StringBuilder();
+            if (sunstone) sb.AppendLine("Model Profile    : Redmi Note 12 5G (sunstone / Snapdragon 4 Gen 1)");
             sb.AppendLine("Kernel Release   : " + kernel);
             sb.AppendLine("Bootloader State : " + (locked == "1" ? "LOCKED (Temp RAM boot blocked)" : (locked == "0" ? "UNLOCKED (check fastboot boot support)" : "Unknown (do not boot an image yet)")));
             sb.AppendLine("Current Root     : " + suState + " | Magisk: " + magiskVer);
@@ -476,6 +537,8 @@ namespace OpenDFT
                 ? "Android GKI-style release; verify module support for this exact kernel."
                 : "GKI compatibility cannot be inferred from this release."));
             sb.AppendLine("Temp Boot Note  : fastboot boot loads a compatible image into RAM only when the bootloader supports it; no flash write is requested.");
+            if (sunstone && locked == "1") sb.AppendLine("Unlock Path     : Xiaomi account authorization is required before normal fastboot boot; no temporary unlock is available here.");
+            ThrowIfCancelled();
             return sb.ToString().TrimEnd();
         }
 
@@ -498,6 +561,7 @@ namespace OpenDFT
                 string msg = !string.IsNullOrWhiteSpace(res.Stdout) ? res.Stdout.Trim() : (res.Stderr ?? "").Trim();
                 logs.Add(pkg + " -> " + (string.IsNullOrEmpty(msg) ? (res.Success ? "disabled" : "not present / skipped") : msg));
             }
+            ThrowIfCancelled();
             return logs;
         }
 
@@ -518,6 +582,7 @@ namespace OpenDFT
             {
                 sb.AppendLine(line);
             }
+            ThrowIfCancelled();
             return sb.ToString().TrimEnd();
         }
 
@@ -569,7 +634,9 @@ namespace OpenDFT
 
             if (req.ActionId == "fastboot_boot_image")
             {
-                var device = ReadFastbootInfo(req.Serial);
+                FastbootInfo device;
+                try { device = ReadFastbootInfo(req.Serial); }
+                catch (Exception ex) { return new ActionResult { Success = false, ExitCode = -1, Error = ex.Message }; }
                 if (!string.Equals(device.BootloaderUnlocked, "yes", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(device.BootloaderUnlocked, "true", StringComparison.OrdinalIgnoreCase) &&
                     device.BootloaderUnlocked != "1")

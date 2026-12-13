@@ -148,6 +148,13 @@ namespace OpenDFT
                         preview.Warning = "Opens Xiaomi Qualcomm Diag dialer trigger (*#*#717717#*#*) without root.";
                         break;
 
+                    case "adb_enable_diag_hyperos_dialer":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23*%2373694364%23*%23*\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens the reported HyperOS DIAG service code (*#*#73694364#*#*) in the dialer. Device support is not guaranteed.";
+                        break;
+
                     case "adb_enable_diag_oppo":
                         preview.Args.Add("shell");
                         preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23801%23\"");

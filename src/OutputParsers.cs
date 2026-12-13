@@ -132,6 +132,19 @@ namespace OpenDFT
             return s.Length >= 14 ? s : null;
         }
 
+        public static bool IsValidImei(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 15 || value.Any(c => c < '0' || c > '9')) return false;
+            int sum = 0;
+            for (int i = 0; i < 15; i++)
+            {
+                int digit = value[i] - '0';
+                if ((i & 1) == 1) { digit *= 2; if (digit > 9) digit -= 9; }
+                sum += digit;
+            }
+            return sum % 10 == 0;
+        }
+
         public static List<string> ParseTelephonyRegistry(string dumpsysOutput)
         {
             var summary = new List<string>();
