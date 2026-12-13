@@ -89,42 +89,63 @@ namespace OpenDFT
                     case "adb_reboot_system":
                         preview.Args.Add("reboot");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Cihaz normal sistem modunda yeniden başlatılacak.";
+                        preview.Warning = "Device will reboot to normal Android system.";
                         break;
 
                     case "adb_reboot_recovery":
                         preview.Args.Add("reboot");
                         preview.Args.Add("recovery");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Cihaz Recovery / Mi Assistant modunda yeniden başlatılacak.";
+                        preview.Warning = "Device will reboot to Recovery / Mi Assistant mode.";
                         break;
 
                     case "adb_reboot_bootloader":
                         preview.Args.Add("reboot");
                         preview.Args.Add("bootloader");
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Cihaz Fastboot / Bootloader moduna alınacak.";
+                        preview.Warning = "Device will reboot into Fastboot / Bootloader mode.";
                         break;
 
                     case "adb_reboot_fastbootd":
                         preview.Args.Add("reboot");
                         preview.Args.Add("fastboot");
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Cihaz userspace fastbootd moduna alınacak.";
+                        preview.Warning = "Device will reboot into userspace fastbootd mode.";
                         break;
 
                     case "adb_reboot_edl":
                         preview.Args.Add("reboot");
                         preview.Args.Add("edl");
                         preview.Risk = ActionRiskLevel.High;
-                        preview.Warning = "Qualcomm EDL (9008) moduna geçiş istenecek. Çıkmak için Güç tuşuna 10-15 sn basılı tutmanız gerekebilir.";
+                        preview.Warning = "Requesting Qualcomm EDL (9008) emergency download mode.";
                         break;
 
                     case "adb_tcpip_5555":
                         preview.Args.Add("tcpip");
                         preview.Args.Add("5555");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "ADB TCP/IP (port 5555) dinlemeye açılacak.";
+                        preview.Warning = "ADB daemon will listen over TCP/IP port 5555 for wireless connections.";
+                        break;
+
+                    case "adb_enable_diag_root":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("su -c 'setprop sys.usb.config diag,adb'");
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Requests Qualcomm Diagnostic (DIAG) USB interface via root shell.";
+                        break;
+
+                    case "adb_enable_diag_new":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("su -c 'setprop sys.usb.config diag,diag_mdm,adb'");
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Requests modern HyperOS/MIUI dual DIAG+ADB USB configuration via root.";
+                        break;
+
+                    case "adb_enable_diag_dialer":
+                        preview.Args.Add("shell");
+                        preview.Args.Add("am start -a android.intent.action.DIAL -d \"tel:*%23*%23717717%23*%23*\"");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Opens Xiaomi Qualcomm Diag dialer trigger (*#*#717717#*#*) without root.";
                         break;
 
                     case "adb_sideload_zip":
@@ -132,7 +153,7 @@ namespace OpenDFT
                         preview.Args.Add("sideload");
                         preview.Args.Add(zipPath);
                         preview.Risk = ActionRiskLevel.High;
-                        preview.Warning = "Resmî OTA / Recovery paketi cihazdaki ADB Sideload (Mi Assistant) arayüzüne gönderilecek. Cihazın aynı ağ/bölge imzasına sahip resmî paketi beklediğinden emin olun.";
+                        preview.Warning = "Streams official signed OTA ZIP to Recovery / Mi Assistant ADB Sideload.";
                         break;
 
                     case "adb_install_apk":
@@ -141,7 +162,7 @@ namespace OpenDFT
                         preview.Args.Add("-r");
                         preview.Args.Add(apkPath);
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Seçilen APK dosyası cihaza yüklenecek / güncellenecek.";
+                        preview.Warning = "Installs or updates the selected APK on the connected device.";
                         break;
 
                     case "adb_disable_package":
@@ -153,7 +174,7 @@ namespace OpenDFT
                         preview.Args.Add("0");
                         preview.Args.Add(disPkg);
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Uygulama kullanıcı 0 için devre dışı bırakılacak (kalıcı silinmez, geri açılabilir).";
+                        preview.Warning = "Disables package for user 0 (reversible with Enable).";
                         break;
 
                     case "adb_enable_package":
@@ -163,7 +184,7 @@ namespace OpenDFT
                         preview.Args.Add("enable");
                         preview.Args.Add(enPkg);
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Devre dışı uygulama yeniden etkinleştirilecek.";
+                        preview.Warning = "Re-enables the selected package.";
                         break;
 
                     case "adb_uninstall_user0":
@@ -176,26 +197,26 @@ namespace OpenDFT
                         preview.Args.Add("0");
                         preview.Args.Add(unPkg);
                         preview.Risk = ActionRiskLevel.High;
-                        preview.Warning = "Paket kullanıcı 0 için kaldırılacak (-k ile veri korunur). Kritik sistem paketlerini kaldırmayın!";
+                        preview.Warning = "Uninstalls package for user 0 (-k preserves app data).";
                         break;
 
                     case "fastboot_reboot":
                         preview.Args.Add("reboot");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Cihaz Fastboot modundan normal sisteme yeniden başlatılacak.";
+                        preview.Warning = "Reboots device from Fastboot into normal Android.";
                         break;
 
                     case "fastboot_reboot_bootloader":
                         preview.Args.Add("reboot-bootloader");
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Bootloader yeniden başlatılacak.";
+                        preview.Warning = "Reboots bootloader.";
                         break;
 
                     case "fastboot_reboot_fastbootd":
                         preview.Args.Add("reboot");
                         preview.Args.Add("fastboot");
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Kullanıcı alanı fastbootd moduna geçilecek.";
+                        preview.Warning = "Switches from bootloader into userspace fastbootd.";
                         break;
 
                     case "fastboot_boot_image":
@@ -203,7 +224,7 @@ namespace OpenDFT
                         preview.Args.Add("boot");
                         preview.Args.Add(bootImgPath);
                         preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "Seçilen imaj geçici olarak RAM'den başlatılacak (kalıcı olarak flashlanmaz, yeniden başlatınca normale döner).";
+                        preview.Warning = "TEMP BOOT (RAM Only): Temporarily boots this patched/recovery .img in memory without overwriting flash partitions. Rebooting restores stock boot.";
                         break;
 
                     case "fastboot_set_active":
@@ -212,7 +233,7 @@ namespace OpenDFT
                             throw new ArgumentException("Geçersiz A/B slot değeri (yalnızca 'a' veya 'b').");
                         preview.Args.Add("--set-active=" + slot);
                         preview.Risk = ActionRiskLevel.High;
-                        preview.Warning = "Aktif A/B boot slotu '" + slot + "' olarak değiştirilecek. Hedef slotta sağlam sistem yoksa cihaz boot etmeyebilir!";
+                        preview.Warning = "Switches active A/B slot to '" + slot + "'.";
                         break;
 
                     case "fastboot_erase_partition":
@@ -223,18 +244,18 @@ namespace OpenDFT
                         {
                             preview.Risk = ActionRiskLevel.Blocked;
                             preview.Blocked = true;
-                            preview.BlockReason = string.Format("GÜVENLİK ENGELİ: '{0}' kritik bir sistem/NV/IMEI bölümüdür. Silme işlemi brick veya kalıcı şebeke kaybına yol açabileceği için engellendi.", part);
+                            preview.BlockReason = string.Format("SECURITY BLOCK: '{0}' is a critical NV/modem/bootloader partition. Erasing is blocked to prevent brick or permanent radio loss.", part);
                         }
                         else if (part != "cache" && part != "userdata" && part != "metadata")
                         {
                             preview.Risk = ActionRiskLevel.Blocked;
                             preview.Blocked = true;
-                            preview.BlockReason = string.Format("GÜVENLİK ENGELİ: '{0}' bölümü güvenli silme listesinde değil. Yalnızca cache / metadata / userdata desteklenir.", part);
+                            preview.BlockReason = string.Format("SECURITY BLOCK: Only cache / metadata / userdata are allowed for safe erase (blocked '{0}').", part);
                         }
                         else
                         {
                             preview.Risk = ActionRiskLevel.High;
-                            preview.Warning = string.Format("'{0}' bölümü silinecek. İşlem geri alınamaz!", part);
+                            preview.Warning = string.Format("Erases '{0}' partition permanently.", part);
                         }
                         break;
 
@@ -248,19 +269,19 @@ namespace OpenDFT
                         {
                             preview.Risk = ActionRiskLevel.Blocked;
                             preview.Blocked = true;
-                            preview.BlockReason = string.Format("GÜVENLİK ENGELİ: '{0}' kritik bir bootloader/modem/NV bölümüdür. OpenDFT güvenlik politikası gereği flash engellendi.", flashPart);
+                            preview.BlockReason = string.Format("SECURITY BLOCK: '{0}' is a critical NV/modem/bootloader partition.", flashPart);
                         }
                         else
                         {
                             preview.Risk = ActionRiskLevel.High;
-                            preview.Warning = string.Format("'{0}' bölümüne '{1}' yazılacak.", flashPart, Path.GetFileName(imgPath));
+                            preview.Warning = string.Format("Writes '{1}' to '{0}'.", flashPart, Path.GetFileName(imgPath));
                         }
                         break;
 
                     default:
                         preview.Risk = ActionRiskLevel.Blocked;
                         preview.Blocked = true;
-                        preview.BlockReason = "Bilinmeyen veya desteklenmeyen işlem: " + req.ActionId;
+                        preview.BlockReason = "Unknown or unsupported action: " + req.ActionId;
                         break;
                 }
             }

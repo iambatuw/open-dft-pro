@@ -388,6 +388,79 @@ namespace OpenDFT
             };
         }
 
+        public string ReadTempRootAnalysis(string serial)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            var propsRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getprop" }, 8000);
+            var props = OutputParsers.ParseGetprop(propsRes.Stdout);
+            var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
+            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "which su" }, 5000);
+            var magiskRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "magisk -v" }, 5000);
+            var initBootRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "ls /dev/block/by-name/init_boot* 2>/dev/null || echo none" }, 5000);
+
+            string locked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
+            string sdk = FirstProp(props, new[] { "ro.build.version.sdk" }, "0");
+            string firstApi = FirstProp(props, new[] { "ro.product.first_api_level" }, sdk);
+            int sdkNum = 0; int.TryParse(sdk, out sdkNum);
+            string slotSuffix = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "none");
+            bool usesInitBoot = (initBootRes.Stdout ?? "").Contains("init_boot") || sdkNum >= 33;
+            string kernel = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim();
+            string suState = (suRes.Success && !string.IsNullOrWhiteSpace(suRes.Stdout)) ? "Root Active (" + suRes.Stdout.Trim() + ")" : "Not Rooted";
+            string magiskVer = (magiskRes.Success && !string.IsNullOrWhiteSpace(magiskRes.Stdout)) ? magiskRes.Stdout.Trim() : "None detected";
+            string targetPart = usesInitBoot ? "init_boot" : "boot";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("Kernel Release   : " + kernel);
+            sb.AppendLine("Bootloader State : " + (locked == "1" ? "LOCKED (Temp RAM boot blocked until unlocked)" : (locked == "0" ? "UNLOCKED (Fastboot Temp RAM boot ready)" : locked)));
+            sb.AppendLine("Current Root     : " + suState + " | Magisk: " + magiskVer);
+            sb.AppendLine("Active A/B Slot  : " + slotSuffix);
+            sb.AppendLine("Target Partition : " + targetPart + " (Android SDK " + sdk + " / First API " + firstApi + ")");
+            sb.AppendLine("GKI Note         : " + (kernel.Contains("android14-") || kernel.Contains("android13-") || kernel.Contains("android15-")
+                ? "GKI 2.0 kernel detected -> Supports KernelSU LKM / APatch / Magisk init_boot patching."
+                : "Legacy / Vendor kernel -> Patch " + targetPart + ".img with Magisk."));
+            sb.AppendLine("Safe Temp Root   : Flashless 'fastboot boot <magisk_patched.img>' runs root in RAM until next reboot.");
+            return sb.ToString().TrimEnd();
+        }
+
+        public List<string> DisableUpdatePackages(string serial)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            var targets = new[]
+            {
+                "com.android.updater",
+                "com.miui.daemon",
+                "com.miui.analytics",
+                "com.miui.msa.global",
+                "com.miui.systemAdSolution"
+            };
+
+            var logs = new List<string>();
+            foreach (var pkg in targets)
+            {
+                var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "disable-user", "--user", "0", pkg }, 8000);
+                string msg = !string.IsNullOrWhiteSpace(res.Stdout) ? res.Stdout.Trim() : (res.Stderr ?? "").Trim();
+                logs.Add(pkg + " -> " + (string.IsNullOrEmpty(msg) ? (res.Success ? "disabled" : "not present / skipped") : msg));
+            }
+            return logs;
+        }
+
+        public string RefreshRadioDiagnostics(string serial)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            var info = ReadDeviceDetailedInfo(s);
+            var telRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys telephony.registry | grep -E 'mServiceState|mDataConnectionState|mCallState' | head -n 8" }, 8000);
+            var sb = new StringBuilder();
+            sb.AppendLine("Baseband         : " + info.Baseband);
+            sb.AppendLine("SIM State        : " + info.SimState);
+            sb.AppendLine("Operator         : " + info.OperatorName);
+            if (!string.IsNullOrWhiteSpace(telRes.Stdout))
+            {
+                foreach (var line in telRes.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    sb.AppendLine("Telephony        : " + line.Trim());
+            }
+            return sb.ToString().TrimEnd();
+        }
+
         public ActionResult ExecuteSafeAction(SafeActionRequest req)
         {
             var preview = SafetyGuard.EvaluateActionSafety(req);
@@ -398,17 +471,6 @@ namespace OpenDFT
                     Success = false,
                     ExitCode = -1,
                     Error = preview.BlockReason
-                };
-            }
-
-            if (req.DryRun)
-            {
-                return new ActionResult
-                {
-                    Success = true,
-                    DryRun = true,
-                    ExitCode = 0,
-                    Stdout = "[DRY-RUN] Çalıştırılacak komut: " + preview.DisplayCommand
                 };
             }
 

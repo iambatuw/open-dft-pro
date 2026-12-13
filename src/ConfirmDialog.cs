@@ -18,13 +18,13 @@ namespace OpenDFT
             return b;
         }
 
-        public static bool Show(Window owner, CommandPreview preview, bool isDryRun)
+        public static bool Show(Window owner, CommandPreview preview)
         {
             var win = new Window
             {
-                Title = preview.Blocked ? "Security Guard - Blocked" : "OpenDFT Operation Confirm",
-                Width = 530,
-                Height = 310,
+                Title = preview.Blocked ? "Security Guard - OpenDFT" : "Operation Confirm - OpenDFT",
+                Width = 520,
+                Height = 300,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
@@ -32,23 +32,17 @@ namespace OpenDFT
                 Foreground = Brush("#222222"),
                 FontFamily = new FontFamily("Segoe UI")
             };
+            TextOptions.SetTextFormattingMode(win, TextFormattingMode.Display);
 
             var root = new Grid();
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Top bar matching DFT Pro header
-            var topBar = new Border
-            {
-                Background = Brush("#5A5E63"),
-                Padding = new Thickness(12, 0, 12, 0)
-            };
+            var topBar = new Border { Background = Brush("#5A5E63"), Padding = new Thickness(12, 0, 12, 0) };
             var topDock = new DockPanel();
             string badgeColor = preview.Blocked ? "#D32F2F" :
                                 preview.Risk == ActionRiskLevel.High ? "#E67E22" :
                                 preview.Risk == ActionRiskLevel.Medium ? "#F59E0B" : "#1575B8";
-            string badgeText = preview.Blocked ? "BLOCKED" :
-                               isDryRun ? "DRY-RUN" : preview.Risk.ToString().ToUpperInvariant();
 
             var badge = new Border
             {
@@ -56,7 +50,13 @@ namespace OpenDFT
                 CornerRadius = new CornerRadius(2),
                 Padding = new Thickness(8, 2, 8, 2),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = badgeText, Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.Bold }
+                Child = new TextBlock
+                {
+                    Text = preview.Blocked ? "BLOCKED" : preview.Risk.ToString().ToUpperInvariant(),
+                    Foreground = Brushes.White,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold
+                }
             };
             DockPanel.SetDock(badge, Dock.Right);
             topDock.Children.Add(badge);
@@ -64,16 +64,14 @@ namespace OpenDFT
             {
                 Text = preview.Title,
                 Foreground = Brushes.White,
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
             });
             topBar.Child = topDock;
             Grid.SetRow(topBar, 0);
             root.Children.Add(topBar);
 
-            // Body
-            var body = new Grid { Margin = new Thickness(16) };
+            var body = new Grid { Margin = new Thickness(14) };
             body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -83,7 +81,7 @@ namespace OpenDFT
                 Background = Brush("#F2F2F2"),
                 BorderBrush = Brush("#BFBFBF"),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(9),
+                Padding = new Thickness(8),
                 Margin = new Thickness(0, 0, 0, 10),
                 Child = new TextBox
                 {
@@ -118,18 +116,14 @@ namespace OpenDFT
             Grid.SetRow(warnBorder, 1);
             body.Children.Add(warnBorder);
 
-            var btnPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
+            var btnPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             bool confirmed = false;
 
             var cancelBtn = new Button
             {
                 Content = preview.Blocked ? "Close" : "Cancel",
-                Width = 90,
-                Height = 28,
+                Width = 88,
+                Height = 26,
                 Background = Brush("#F2F2F2"),
                 Foreground = Brush("#333333"),
                 BorderBrush = Brush("#B5B5B5"),
@@ -143,14 +137,13 @@ namespace OpenDFT
             {
                 var okBtn = new Button
                 {
-                    Content = isDryRun ? "Simulate (Dry-Run)" : "Confirm & Run",
-                    Width = 135,
-                    Height = 28,
+                    Content = "Confirm & Execute",
+                    Width = 130,
+                    Height = 26,
                     Margin = new Thickness(8, 0, 0, 0),
                     Background = Brush(preview.Risk == ActionRiskLevel.High ? "#D32F2F" : "#1575B8"),
                     Foreground = Brushes.White,
                     BorderThickness = new Thickness(0),
-                    FontWeight = FontWeights.SemiBold,
                     Cursor = System.Windows.Input.Cursors.Hand
                 };
                 okBtn.Click += (s, e) => { confirmed = true; win.Close(); };

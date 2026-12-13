@@ -107,6 +107,22 @@ namespace OpenDFT.Tests
                     LocalFilePath = tmpZip
                 });
                 Assert(!sideload.Blocked && sideload.DisplayCommand.Contains(" sideload "), "Allows adb sideload .zip");
+
+                var diagRoot = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "adb_enable_diag_root",
+                    Mode = ActionTargetMode.Adb,
+                    Serial = "A51FB9C9"
+                });
+                Assert(!diagRoot.Blocked && diagRoot.DisplayCommand.Contains("diag,adb"), "Allows adb_enable_diag_root");
+
+                var diagDial = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "adb_enable_diag_dialer",
+                    Mode = ActionTargetMode.Adb,
+                    Serial = "A51FB9C9"
+                });
+                Assert(!diagDial.Blocked && diagDial.DisplayCommand.Contains("717717"), "Allows adb_enable_diag_dialer");
             }
             finally
             {
@@ -148,6 +164,8 @@ namespace OpenDFT.Tests
 
             var shennong = DeviceDatabase.FilterModels("Xiaomi", "shennong");
             Assert(shennong.Count == 1 && shennong[0].ModelCode == "23116PN5BC", "DeviceDatabase filters shennong");
+            var pixel9 = DeviceDatabase.FilterModels("GooglePixel", "tokay");
+            Assert(pixel9.Count == 1 && DeviceDatabase.Models.Count >= 55, "DeviceDatabase contains 55+ multi-brand models");
 
             var pkgs = OutputParsers.ParsePackageList("package:com.whatsapp\npackage:com.android.chrome\n", false, false);
             Assert(pkgs.Count == 2 && pkgs[0].PackageName == "com.whatsapp", "ParsePackageList parses packages");

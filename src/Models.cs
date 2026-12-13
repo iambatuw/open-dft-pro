@@ -200,7 +200,6 @@ namespace OpenDFT
         public string LocalFilePath { get; set; }
         public string TargetSlot { get; set; }
         public string ExtraArg { get; set; }
-        public bool DryRun { get; set; }
     }
 
     public sealed class CommandPreview
@@ -225,7 +224,6 @@ namespace OpenDFT
     public sealed class ActionResult
     {
         public bool Success { get; set; }
-        public bool DryRun { get; set; }
         public int ExitCode { get; set; }
         public string Stdout { get; set; }
         public string Stderr { get; set; }
