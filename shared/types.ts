@@ -34,6 +34,7 @@ export interface FastbootDevice {
 }
 
 export type ChipHint =
+  | 'Xiaomi USB'
   | 'Qualcomm EDL'
   | 'MediaTek'
   | 'Samsung'
@@ -73,6 +74,8 @@ export interface DeviceDetailedInfo {
   ramTotal: string;
   rootStatus: string;
   simOperator: string;
+  baseband?: string;
+  imeiStatus?: string;
   miuiVersion?: string;
   oneUiVersion?: string;
 }

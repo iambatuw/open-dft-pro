@@ -1,18 +1,18 @@
 :root {
-  --bg-root: #12151c;
-  --bg-sidebar: #171b24;
-  --bg-panel: #1a1f29;
-  --bg-input: #0e1117;
-  --border-color: #2b3240;
-  --border-focus: #00a8ff;
-  --text-primary: #e6ebf2;
-  --text-secondary: #9aa5b5;
-  --text-muted: #687385;
+  --bg-root: #1e2128;
+  --bg-header: #171921;
+  --bg-panel: #252836;
+  --bg-input: #161820;
+  --bg-console: #13151b;
+  --border-color: #323748;
+  --text-primary: #e8ecf4;
+  --text-secondary: #9aa3b8;
+  --text-muted: #6c758d;
   --dft-blue: #0095ff;
-  --dft-cyan: #00c2ff;
+  --dft-cyan: #2ec4ff;
   --dft-green: #16c784;
   --dft-amber: #f59e0b;
-  --dft-red: #ea3943;
+  --dft-red: #ef4444;
 }
 
 * {
@@ -48,28 +48,23 @@ body,
 }
 
 ::-webkit-scrollbar-track {
-  background: #0e1117;
+  background: #161820;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2f3747;
+  background: #353b4d;
   border-radius: 2px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #445066;
 }
 
 .mono {
   font-family: 'Consolas', 'Cascadia Code', 'Courier New', monospace;
 }
 
-/* Classic GSM Tool GroupBox */
 .dft-group {
   border: 1px solid var(--border-color);
   background: var(--bg-panel);
   border-radius: 3px;
-  padding: 10px 10px 10px 10px;
+  padding: 12px 10px 10px 10px;
   position: relative;
   margin-top: 6px;
 }
@@ -80,24 +75,23 @@ body,
   left: 10px;
   background: var(--bg-panel);
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--dft-cyan);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-/* Flat crisp DFT Pro action buttons */
 .dft-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 10px;
-  border-radius: 2px;
-  border: 1px solid #323b4c;
-  background: #222836;
-  color: #e6ebf2;
+  padding: 7px 10px;
+  border-radius: 3px;
+  border: 1px solid #3c4257;
+  background: #2d3242;
+  color: #e8ecf4;
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -105,13 +99,9 @@ body,
 }
 
 .dft-btn:hover:not(:disabled) {
-  background: #2a3345;
+  background: #363c50;
   border-color: var(--dft-blue);
   color: #ffffff;
-}
-
-.dft-btn:active:not(:disabled) {
-  background: #1b212d;
 }
 
 .dft-btn:disabled {
@@ -126,18 +116,13 @@ body,
 }
 
 .dft-btn-primary:hover:not(:disabled) {
-  background: #0086ed;
-  border-color: #38bdf8;
+  background: #0088f0;
 }
 
 .dft-btn-emerald {
-  background: #0f8a5b;
+  background: #118a5c;
   border-color: #16c784;
   color: #ffffff;
-}
-
-.dft-btn-emerald:hover:not(:disabled) {
-  background: #12a16b;
 }
 
 .dft-btn-amber {
@@ -146,24 +131,16 @@ body,
   color: #ffffff;
 }
 
-.dft-btn-amber:hover:not(:disabled) {
-  background: #d97706;
-}
-
 .dft-btn-danger {
   background: #991b1b;
-  border-color: #ea3943;
+  border-color: #ef4444;
   color: #ffffff;
-}
-
-.dft-btn-danger:hover:not(:disabled) {
-  background: #dc2626;
 }
 
 .dft-input {
   background: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 2px;
+  border-radius: 3px;
   color: var(--text-primary);
   padding: 5px 8px;
   font-size: 11.5px;
@@ -172,22 +149,4 @@ body,
 
 .dft-input:focus {
   border-color: var(--dft-blue);
-}
-
-.dft-card {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-}
-
-.dft-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 7px 10px;
-  background: #151922;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--dft-cyan);
 }

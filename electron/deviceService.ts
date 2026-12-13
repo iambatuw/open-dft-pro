@@ -208,6 +208,8 @@ export async function readDeviceDetailedInfo(serial: string): Promise<DeviceDeta
     ramTotal,
     rootStatus,
     simOperator: props['gsm.operator.alpha'] || 'No SIM / Unknown',
+    baseband: props['gsm.version.baseband'] || 'Unknown',
+    imeiStatus: props['gsm.version.baseband'] ? 'Baseband Active (IMEI OK)' : 'Baseband Missing / Unknown',
     miuiVersion: props['ro.miui.ui.version.name'] || undefined,
     oneUiVersion: props['ro.build.version.oneui'] || undefined,
   };

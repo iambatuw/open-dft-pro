@@ -67,6 +67,9 @@ export function detectChipHint(name: string, pnpDeviceId: string, manufacturer: 
   ) {
     return 'MediaTek';
   }
+  if (haystack.includes('vid_2717') || haystack.includes('xiaomi') || haystack.includes('redmi') || haystack.includes('poco')) {
+    return 'Xiaomi USB';
+  }
   if (haystack.includes('samsung') || haystack.includes('vid_04e8')) {
     return 'Samsung';
   }
