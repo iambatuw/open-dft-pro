@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +29,7 @@ namespace OpenDFT
         private string _activeNestedTab = "Security Tools";
         private string _huaweiNestedTab = "Services";
         private string _mtkNestedTab = "Services";
+        private string _xiaomiFastbootNestedTab = "Services";
 
         // Device state
         private List<AdbDevice> _adbDevices = new List<AdbDevice>();
@@ -459,6 +461,7 @@ namespace OpenDFT
         {
             // Dispatch per-brand & per-subtab authentically!
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Xiaomi Special") { RenderXiaomiSpecialWorkspace(); return; }
+            if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Fastboot") { RenderXiaomiFastbootWorkspace(); return; }
             if (_activeBrand == BrandTab.Huawei) { RenderHuaweiWorkspace(); return; }
             if ((_activeBrand == BrandTab.MediaTek || _activeBrand == BrandTab.Xiaomi) && _activeSubTab == "MediaTek") { RenderMediaTekWorkspace(); return; }
             if (_activeSubTab.Contains("Make Root")) { RenderMakeRootWorkspace(); return; }
@@ -485,30 +488,34 @@ namespace OpenDFT
 
             var leftCard = new Border { BorderBrush = B("#D0D0D0"), BorderThickness = new Thickness(1), Background = Brushes.White, Padding = new Thickness(8) };
             var leftStack = new StackPanel();
-            leftStack.Children.Add(new TextBlock
-            {
-                Text = "Read-only Radio, Baseband & IMEI status inspector.",
-                Foreground = B("#444444"),
-                FontSize = 10.5,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
-
-            _qcomProtoCombo = new ComboBox { Height = 23, Margin = new Thickness(0, 0, 0, 6), FontSize = 11 };
-            _qcomProtoCombo.Items.Add("QCOM Diag (Read-Only)");
-            _qcomProtoCombo.Items.Add("ADB Radio / Baseband");
-            _qcomProtoCombo.Items.Add("Fastboot getvar");
-            _qcomProtoCombo.Items.Add("WMI COM / USB Port");
+            leftStack.Children.Add(new TextBlock { Text = "Phone Model: Auto", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 5) });
+            _qcomProtoCombo = new ComboBox { Height = 24, Margin = new Thickness(0, 0, 0, 8), FontSize = 11 };
+            _qcomProtoCombo.Items.Add("Auto Detect (ADB / DIAG)");
+            _qcomProtoCombo.Items.Add("Qualcomm DIAG COM");
+            _qcomProtoCombo.Items.Add("ADB");
+            _qcomProtoCombo.Items.Add("Fastboot");
             _qcomProtoCombo.SelectedIndex = 0;
             leftStack.Children.Add(_qcomProtoCombo);
-
-            leftStack.Children.Add(CreateReadonlyRowBox("IMEI Read: ADB Security Settings / Diag"));
-            leftStack.Children.Add(CreateReadonlyRowBox("DIAG Port: Auto-Detect via WMI"));
-            leftStack.Children.Add(CreateReadonlyRowBox("SIM / Modem: Parsed Telephony"));
-
-            var diagBtn = new Button { Content = "Read Modem / Diag [Check]", Height = 26, Margin = new Thickness(0, 4, 0, 0), Style = StyleGray, FontSize = 11 };
-            diagBtn.Click += async (s, e) => await ReadRadioDiagAsync();
-            leftStack.Children.Add(diagBtn);
+            var repairBox = CreateDftGroupBox("Service");
+            var repairStack = new StackPanel();
+            var readAdb = new RadioButton { Content = "Read Information [adb]", GroupName = "XiaomiMainService", IsChecked = true, FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
+            var readDiag = new RadioButton { Content = "Read Information [Diag]", GroupName = "XiaomiMainService", FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
+            var scanDiag = new RadioButton { Content = "Scan DIAG / COM Port", GroupName = "XiaomiMainService", FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
+            repairStack.Children.Add(readAdb);
+            repairStack.Children.Add(readDiag);
+            repairStack.Children.Add(scanDiag);
+            var start = CreateDftBlueButton("Start", 28);
+            start.Margin = new Thickness(0, 6, 0, 0);
+            start.Click += async (s, e) =>
+            {
+                if (scanDiag.IsChecked == true) await RefreshAllConnectionsAsync(quiet: false);
+                else if (_qcomProtoCombo.SelectedIndex == 3) await ReadFullFastbootAsync();
+                else if (readDiag.IsChecked == true || _qcomProtoCombo.SelectedIndex == 1) await ReadRadioDiagAsync();
+                else await ReadFullInfoAdbAsync();
+            };
+            repairStack.Children.Add(start);
+            repairBox.Content = repairStack;
+            leftStack.Children.Add(repairBox);
 
             leftCard.Child = leftStack;
             Grid.SetColumn(leftCard, 0);
@@ -588,6 +595,111 @@ namespace OpenDFT
             mainGrid.Children.Add(bottomGrid);
 
             SetWorkspace(mainGrid);
+        }
+
+        private void RenderXiaomiFastbootWorkspace()
+        {
+            var root = new StackPanel();
+            var tabs = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            foreach (var name in new[] { "Services", "Fastboot Flash" })
+            {
+                bool active = name == _xiaomiFastbootNestedTab;
+                var tab = new Border
+                {
+                    Padding = new Thickness(12, 6, 12, 6),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    Background = B(active ? "#FFFFFF" : ColTabInactive),
+                    BorderBrush = B(ColTabBorder),
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = name, Foreground = B(active ? "#222222" : "#FFFFFF"), FontSize = 11 }
+                };
+                string selected = name;
+                tab.MouseLeftButtonDown += (s, e) => { _xiaomiFastbootNestedTab = selected; RenderXiaomiFastbootWorkspace(); };
+                tabs.Children.Add(tab);
+            }
+            root.Children.Add(tabs);
+            if (_xiaomiFastbootNestedTab == "Services")
+            {
+                var service = CreateDftGroupBox("Fastboot Services");
+                var panel = new StackPanel();
+                panel.Children.Add(CreateRadioOperationGrid(new[]
+                {
+                    Tuple.Create("fb_read", "Read Information"),
+                    Tuple.Create("fb_slot_a", "Set Active Slot A"),
+                    Tuple.Create("fb_slot_b", "Set Active Slot B"),
+                    Tuple.Create("fb_reb_sys", "Reboot Device"),
+                    Tuple.Create("fb_reb_fbd", "Reboot Fastbootd"),
+                    Tuple.Create("ports_scan", "Scan USB Ports")
+                }));
+                var start = CreateDftBlueButton("Start", 29);
+                start.Click += async (s, e) => await ExecuteSelectedRadioOpAsync();
+                panel.Children.Add(start);
+                service.Content = panel;
+                root.Children.Add(service);
+                SetWorkspace(root);
+                return;
+            }
+
+            var flashBox = CreateDftGroupBox("Write firmware");
+            var flashPanel = new StackPanel();
+            flashPanel.Children.Add(new TextBlock { Text = "Firmware folder", FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
+            var pathRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var choose = CreateDftBlueButton("...", 25);
+            choose.Width = 42;
+            DockPanel.SetDock(choose, Dock.Right);
+            pathRow.Children.Add(choose);
+            var pathBox = new TextBox { Height = 25, IsReadOnly = true, BorderBrush = B(ColBorderDark), Margin = new Thickness(0, 0, 5, 0) };
+            pathRow.Children.Add(pathBox);
+            flashPanel.Children.Add(pathRow);
+
+            var fileList = new ListView { Height = 300, SelectionMode = SelectionMode.Extended, BorderBrush = B(ColTabBorder), FontSize = 11 };
+            var columns = new GridView();
+            columns.Columns.Add(new GridViewColumn { Header = "Partition", Width = 135, DisplayMemberBinding = new System.Windows.Data.Binding("PartitionName") });
+            columns.Columns.Add(new GridViewColumn { Header = "Type", Width = 65, DisplayMemberBinding = new System.Windows.Data.Binding("TypeOrSector") });
+            columns.Columns.Add(new GridViewColumn { Header = "Path", Width = 310, DisplayMemberBinding = new System.Windows.Data.Binding("FileName") });
+            columns.Columns.Add(new GridViewColumn { Header = "Size", Width = 70, DisplayMemberBinding = new System.Windows.Data.Binding("SizeOrSectors") });
+            fileList.View = columns;
+            choose.Click += (s, e) =>
+            {
+                var dialog = new OpenFileDialog { Filter = "Firmware files (*.img;*.bin;*.elf)|*.img;*.bin;*.elf|All files (*.*)|*.*", Title = "Select any file in the firmware folder" };
+                if (dialog.ShowDialog() != true) return;
+                string folder = Path.GetDirectoryName(dialog.FileName);
+                pathBox.Text = folder;
+                fileList.Items.Clear();
+                try
+                {
+                    foreach (var file in Directory.GetFiles(folder).Where(p => new[] { ".img", ".bin", ".elf" }.Contains(Path.GetExtension(p).ToLowerInvariant())).Take(500))
+                    {
+                        var info = new FileInfo(file);
+                        fileList.Items.Add(new FirmwarePartEntry
+                        {
+                            PartitionName = Path.GetFileNameWithoutExtension(file),
+                            TypeOrSector = info.Extension.TrimStart('.').ToUpperInvariant(),
+                            FileName = file,
+                            SizeOrSectors = string.Format("{0:0.0} MB", info.Length / 1048576.0)
+                        });
+                    }
+                    AppendLogRaw(ColBluePrimary, "Firmware folder inspected: " + fileList.Items.Count + " files");
+                }
+                catch (Exception ex) { AppendLog("#D32F2F", "Firmware folder cannot be read: " + ex.Message); }
+            };
+            flashPanel.Children.Add(fileList);
+            var flash = CreateDftBlueButton("Flash Selected Image", 27);
+            flash.Margin = new Thickness(0, 6, 0, 0);
+            flash.Click += async (s, e) =>
+            {
+                var selected = fileList.SelectedItems.Cast<FirmwarePartEntry>().ToList();
+                if (selected.Count != 1) { AppendLog("#D32F2F", "Select exactly one .img file to flash."); return; }
+                var item = selected[0];
+                if (!string.Equals(Path.GetExtension(item.FileName), ".img", StringComparison.OrdinalIgnoreCase))
+                { AppendLog("#D32F2F", "Only .img files can be flashed from this view."); return; }
+                await RunGuardedFastbootAction("fastboot_flash_partition", "Flash " + item.PartitionName, partition: item.PartitionName, localFile: item.FileName);
+            };
+            flashPanel.Children.Add(flash);
+            flashBox.Content = flashPanel;
+            root.Children.Add(flashBox);
+            SetWorkspace(root);
         }
 
         // Exact layout from screen_huawei.png (final_step_10.png)!
@@ -1198,11 +1310,11 @@ namespace OpenDFT
 
         private UIElement BuildNestedQcnToolView()
         {
-            var gb = CreateDftGroupBox("Read Security & Telemetry (Read-Only)");
+            var gb = CreateDftGroupBox("QCN Tool — Device & Backup Checks");
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = "Read-only Qualcomm Radio, Baseband & QCN/xQCN file inspection. IMEI modification / NV rewriting is excluded by safety policy.",
+                Text = "Select a Qualcomm backup to record its size and SHA-256 fingerprint before any restore work. QCN and MediaTek NVRAM use different formats.",
                 FontSize = 11,
                 Foreground = B("#555555"),
                 TextWrapping = TextWrapping.Wrap,
@@ -1210,21 +1322,28 @@ namespace OpenDFT
             });
 
             var g = CreateTwoColumnBlueGrid();
-            AddGridBtn(g, 0, 0, "READ QCN / Radio Status", async () => await ReadRadioDiagAsync());
-            AddGridBtn(g, 0, 1, "Inspect .qcn / .xqcn Header", () =>
+            AddGridBtn(g, 0, 0, "Read DIAG / Radio Status", async () => await ReadRadioDiagAsync());
+            AddGridBtn(g, 0, 1, "Select QCN / xQCN Backup", () =>
             {
                 var dlg = new OpenFileDialog { Filter = "Qualcomm QCN (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
                 if (dlg.ShowDialog() == true)
                 {
-                    var fi = new FileInfo(dlg.FileName);
-                    AppendLogRaw(ColBluePrimary, "Inspect QCN File");
-                    AppendLogField("File Name", fi.Name);
-                    AppendLogField("Size", string.Format("{0:0.0} KB ({1} bytes)", fi.Length / 1024.0, fi.Length));
-                    AppendLogRaw(ColBluePrimary, "Operation: Inspect QCN Finish");
+                    try
+                    {
+                        var fi = new FileInfo(dlg.FileName);
+                        AppendLogRaw(ColBluePrimary, "Selected Qualcomm Backup");
+                        AppendLogField("File Name", fi.Name);
+                        AppendLogField("Size", string.Format("{0:0.0} KB ({1} bytes)", fi.Length / 1024.0, fi.Length));
+                        using (var stream = fi.OpenRead())
+                        using (var sha = SHA256.Create())
+                            AppendLogField("SHA-256", BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""));
+                        AppendLogRaw(ColBluePrimary, "Operation: Backup File Checked");
+                    }
+                    catch (Exception ex) { AppendLog("#D32F2F", "QCN backup cannot be read: " + ex.Message); }
                 }
             });
-            AddGridBtn(g, 1, 0, "Read Critical Partition List", async () => await DumpPartitionsToLogAsync());
-            AddGridBtn(g, 1, 1, "Export Security Snapshot", async () => await ExportDiagnosticSnapshotAsync());
+            AddGridBtn(g, 1, 0, "List Device Partitions", async () => await DumpPartitionsToLogAsync());
+            AddGridBtn(g, 1, 1, "Export Device Snapshot", async () => await ExportDiagnosticSnapshotAsync());
             sp.Children.Add(g);
             gb.Content = sp;
             return gb;
@@ -1580,6 +1699,15 @@ namespace OpenDFT
         private async Task ReadRadioDiagAsync()
         {
             string serial = SelectedAdbSerial();
+            ComPortInfo selectedPort = _portCombo.SelectedIndex >= 0 && _portCombo.SelectedIndex < _comPorts.Count
+                ? _comPorts[_portCombo.SelectedIndex] : null;
+            ComPortInfo diagPort = selectedPort != null && selectedPort.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(selectedPort.ComPort)
+                ? selectedPort : _comPorts.FirstOrDefault(p => p.ChipHint == "Qualcomm" && !string.IsNullOrEmpty(p.ComPort));
+            if (diagPort != null)
+            {
+                var probe = await Task.Run(() => DiagPortProbe.ReadVersion(diagPort.ComPort));
+                AppendLogRaw(probe.Success ? "#1B8A5A" : "#D32F2F", probe.Success ? probe.Stdout : probe.Error);
+            }
             if (serial == null)
             {
                 if (_comPorts.Count > 0)
@@ -1596,7 +1724,7 @@ namespace OpenDFT
             AppendLogRaw(ColBluePrimary, "=== Radio / Baseband / SIM Telemetry ===");
             foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 AppendLogRaw("#222222", l);
-            AppendLogRaw("#1B8A5A", "Operation: Read Info [Diag/Radio] [Success]");
+            AppendLogRaw("#1B8A5A", "Operation: Read Info [ADB Radio] [Success]");
             EndOperation();
         }
 
