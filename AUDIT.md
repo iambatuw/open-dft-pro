@@ -22,6 +22,10 @@ Kilitli bootloader için genel bir “temp unlock” Fastboot komutu yoktur. [Xi
 
 ## DIAG APK ve NV/QCN
 
+`Enable Diag(No Root)` ana tıklaması yerel APK kurulum akışını başlatır. Kullanıcının telefonda uygulamayı açması gerekir. APK otomatik indirilmez veya otomatik başlatılmaz.
+
+[QFenix](https://github.com/lukejenkins/qfenix) NV okuma/yazma ve XQCN yedekleme/geri yükleme uygulaması içerir. Yayımlanan destek listesi Redmi Note 12 5G uyumluluğunu doğrulamaz. Bu sürümde kaynak kod veya çalıştırılabilir dosya projeye alınmadı. IMEI geri yükleme uygulaması tamamlanmadı.
+
 DFT Pro ile ilişkilendirilen `midiag.apk` hakkındaki kamuya açık açıklamalar ağırlıkla Android 11–12 / eski MIUI sürümlerinden söz eder; [HyperOS 2 hakkındaki saha raporu](https://www.ceptelefonutamirkursu.com/cep_tamir_kursu/hyper-os-2-0-android-14-15-cihazlarda-midiag-apk-calismiyor.html) uyumluluğun genel olmadığını bildirir. Bu yüzden OpenDFT üçüncü taraf APK'yı paketlemez veya internetten indirmez. Kullanıcının seçtiği yerel APK, mevcut ADB kurulum onayından geçer.
 
 [Qualcomm DIAG protokolü](https://github.com/P1sec/QCSuper/blob/master/docs/The%20Diag%20protocol.md) NV/EFS komutları içerir; QCN dosyasını bir blok bölümüne `dd` ile yazmak doğru bir geri yükleme yöntemi değildir. MediaTek `nvram`/`nvdata` ayrı bölüm ve erişim yöntemleri gerektirir. İnternetten alınmış başka telefona ait dosya, aynı cihazın fabrika yedeği sayılmaz. Bu nedenle mevcut kodda QCN/NVDATA yazıcısı veya serbest IMEI değiştirici yoktur.

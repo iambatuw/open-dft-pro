@@ -20,7 +20,7 @@
 - **Xiaomi Fastboot**: `Services` ve `Fastboot Flash` görünümünde firmware klasöründeki `.img/.bin/.elf` dosyaları listelenir. Tek `.img` dosyası, mevcut bölüm güvenliği ve kullanıcı onayından sonra flash edilebilir.
 - **QCN dosya kontrolü**: Seçilen `.qcn/.xqcn` dosyasının boyutu ve SHA-256 özeti gösterilir.
 - **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
-- **Xiaomi DIAG** — `Install MiDiag.apk...` yerel dosyanın SHA-256 özetini gösterir ve onayla ADB üzerinden kurar. Yayıncı kimliğini doğrulamaz. Kurulumdan sonra 30 saniye port tarar. Hedef Diagnostics portunu seçip `Read Info [Diag]` ile yanıtı kontrol edin. `Enable Diag(No Root) → Auto` sürüme göre arama ekranını açar.
+- **Xiaomi DIAG** — `Enable Diag(No Root)` yerel MiDiag APK seçimini ve ADB kurulumunu başlatır. Yayıncı kimliğini doğrulamaz. Kullanıcı uygulamayı telefonda açarken OpenDFT 30 saniye port tarar. Hedef Diagnostics portunu seçip `Read Info [Diag]` ile yanıtı kontrol edin. Sağ tık menüsündeki `Auto` sürüme göre arama ekranını açar.
 - **Xiaomi güncelleyici kontrolü**: `Disable Update(adb)` yalnızca `com.android.updater` paketini kullanıcı 0 için devre dışı bırakır ve sonucu doğrular. `Enable Update(adb)` aynı paketi yeniden etkinleştirir.
 - **Temp Root & Make Root Analizi (`Auto with adb`)**:
   - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
@@ -29,7 +29,7 @@
 
 ## Sınırlar ve Güvenlik
 
-- **IMEI Yazma / QCN IMEI Değiştirme**: Güvenlik ve politika gereği OpenDFT içerisinde yer almaz (yalnızca salt okunur Baseband, SIM, Telephony ve COM/Diag portu tanılaması sunulur).
+- **IMEI geri yükleme**: Mevcut sürümde yazıcı uygulanmamıştır. Qualcomm NV desteği, SIM indekslemesi ve cihazın yazma izinleri doğrulanmalıdır. DIAG sürüm yanıtı tek başına IMEI yazma desteğini kanıtlamaz.
 - **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super`) silme veya flash yapılmasını engeller.
 
 ---

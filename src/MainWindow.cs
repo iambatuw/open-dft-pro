@@ -534,7 +534,8 @@ namespace OpenDFT
             AddGridBtn(g1, 1, 0, "Enable Diag", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
             AddGridBtn(g1, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"));
             var noRootMenu = new ContextMenu();
-            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root) ▾", () => noRootMenu.IsOpen = true);
+            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root)", async () => await InstallLocalMiDiagAsync());
+            noRootDiag.ToolTip = "Select MiDiag APK, install on the phone, then open it on the phone. Right-click for dialer options.";
             noRootMenu.PlacementTarget = noRootDiag;
             noRootMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             AddMenuItem(noRootMenu, "Auto (MIUI / HyperOS)", async () => await EnableXiaomiDiagNoRootAsync());
