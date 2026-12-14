@@ -317,6 +317,10 @@ namespace OpenDFT
 
                 string key = line.Substring(0, idx).Trim();
                 string val = line.Substring(idx + 1).Trim();
+                if (string.IsNullOrEmpty(key) ||
+                    key.Equals("all", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("Finished. Total time", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 info.RawVars[key] = val;
             }
 

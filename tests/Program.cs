@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 
 namespace OpenDFT.Tests
 {
@@ -79,6 +80,33 @@ namespace OpenDFT.Tests
                     LocalFilePath = tmpImg
                 });
                 Assert(flashPreloader.Blocked, "Blocks flash on preloader");
+
+                var fbRecovery = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "fastboot_reboot_recovery",
+                    Mode = ActionTargetMode.Fastboot,
+                    Serial = "A51FB9C9"
+                });
+                Assert(!fbRecovery.Blocked && fbRecovery.DisplayCommand == "fastboot -s A51FB9C9 reboot recovery", "Allows fastboot_reboot_recovery");
+
+                var eraseEfsSlotA = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "fastboot_erase_partition",
+                    Mode = ActionTargetMode.Fastboot,
+                    Serial = "A51FB9C9",
+                    Partition = "efs_a"
+                });
+                Assert(eraseEfsSlotA.Blocked, "Blocks erase on A/B suffixed critical partition efs_a");
+
+                var flashBootSlotB = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                {
+                    ActionId = "fastboot_flash_partition",
+                    Mode = ActionTargetMode.Fastboot,
+                    Serial = "A51FB9C9",
+                    Partition = "boot_b",
+                    LocalFilePath = tmpImg
+                });
+                Assert(flashBootSlotB.Blocked, "Blocks flash on A/B suffixed critical partition boot_b");
 
                 var flashRecovery = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                 {
@@ -230,6 +258,14 @@ namespace OpenDFT.Tests
             Assert(DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Performing Streamed Install\r\nSuccess\r\n" }) &&
                 !DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Failure [INSTALL_FAILED_INVALID_APK]" }) &&
                 !DiagPortProbe.InstallConfirmed(new ActionResult { Success = false, Stdout = "Success" }), "ADB must confirm APK installation");
+            string sharedUidErr = DiagPortProbe.FormatInstallFailure(new ActionResult
+            {
+                Success = false,
+                Error = "Failure [INSTALL_PARSE_FAILED_BAD_SHARED_USER_ID: Non-preload app joining shared uid: android.uid.system]",
+                Stderr = "Failure [INSTALL_PARSE_FAILED_BAD_SHARED_USER_ID: Non-preload app joining shared uid: android.uid.system]"
+            });
+            Assert(sharedUidErr.Contains("android.uid.system") && sharedUidErr.IndexOf("Non-preload app", StringComparison.Ordinal) == sharedUidErr.LastIndexOf("Non-preload app", StringComparison.Ordinal),
+                "FormatInstallFailure deduplicates error output and explains shared system UID rejection");
             var cancelService = new DeviceService();
             cancelService.CancelCurrentOperation();
             bool cancelSet = cancelService.IsCancelled;
@@ -239,20 +275,141 @@ namespace OpenDFT.Tests
             var sunstone = DeviceDatabase.FilterModels("Xiaomi", "sunstone");
             Assert(sunstone.Count == 1 && sunstone[0].ModelCode == "22111317G", "Redmi Note 12 5G sunstone is in the device catalog");
 
+            var sideloadList = OutputParsers.ParseAdbDevices("A51FB9C9\tsideload product:sunstone model:22111317G device:sunstone\n");
+            Assert(sideloadList.Count == 1 && sideloadList[0].DisplayLabel == "22111317G[sunstone]:A51FB9C9 (sideload)", "DisplayLabel shows sideload state when not device");
+
+            var fbVars = OutputParsers.ParseFastbootGetvarAll("A51FB9C9", "(bootloader) product: sunstone\n(bootloader) unlocked: no\nall:\nFinished. Total time: 0.012s\n");
+            Assert(fbVars.Product == "sunstone" && fbVars.BootloaderUnlocked == "no" && !fbVars.RawVars.ContainsKey("all") && !fbVars.RawVars.ContainsKey("Finished. Total time"),
+                "ParseFastbootGetvarAll filters fastboot summary lines");
+
             Assert(DeviceService.PackageListContains("package:com.android.updater\r\n", "com.android.updater") &&
                    !DeviceService.PackageListContains("package:com.android.updater.evil\r\n", "com.android.updater") &&
                    !DeviceService.PackageListContains("Error: unavailable", "com.android.updater"),
                    "Updater state check matches the exact package name");
 
+            TestUpdaterControl();
+            TestDriverService();
+            QcnFileTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
         }
 
+        private static void TestDriverService()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "opendft-drv-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string srcDir = Path.Combine(dir, "src");
+                Directory.CreateDirectory(srcDir);
+                string infPath = Path.Combine(srcDir, "android_winusb.inf");
+                File.WriteAllText(infPath,
+                    "[Version]\r\nClass=AndroidUsbDeviceClass\r\nProvider=%ProviderName%\r\nDriverVer=08/28/2014,11.0.0000.0000\r\n" +
+                    "[Google.NTamd64]\r\n%SingleAdbInterface%=USB_Install, USB\\VID_18D1&PID_4EE7\r\n" +
+                    "[Strings]\r\nProviderName=\"Google, Inc.\"\r\n");
+                File.WriteAllText(Path.Combine(srcDir, "androidwinusba64.cat"), "dummy");
+
+                var meta = DriverService.ParseInfMetadata(infPath);
+                Assert(meta.Provider == "Google, Inc." && meta.ClassName == "AndroidUsbDeviceClass" &&
+                       meta.HardwareVids == "VID_18D1" && meta.HasCatalog,
+                       "ParseInfMetadata resolves strings, VIDs and catalog presence");
+
+                string goodZip = Path.Combine(dir, "drv.zip");
+                using (var archive = ZipFile.Open(goodZip, ZipArchiveMode.Create))
+                {
+                    archive.CreateEntryFromFile(infPath, "usb_driver/android_winusb.inf");
+                }
+                string extractDir = Path.Combine(dir, "out");
+                var infs = DriverService.ExtractDriverZipSafely(goodZip, extractDir);
+                Assert(infs.Count == 1 && infs[0].EndsWith("android_winusb.inf", StringComparison.OrdinalIgnoreCase),
+                    "ExtractDriverZipSafely extracts INF files from driver zip");
+
+                string badZip = Path.Combine(dir, "evil.zip");
+                using (var archive = ZipFile.Open(badZip, ZipArchiveMode.Create))
+                {
+                    var e = archive.CreateEntry("../../escape.inf");
+                    using (var w = new StreamWriter(e.Open())) w.Write("bad");
+                }
+                bool blockedTraversal = false;
+                try { DriverService.ExtractDriverZipSafely(badZip, Path.Combine(dir, "out2")); }
+                catch (InvalidDataException) { blockedTraversal = true; }
+                Assert(blockedTraversal, "ExtractDriverZipSafely blocks zip-slip path traversal");
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        private static void TestUpdaterControl()
+        {
+            bool disabledState = false;
+            bool uninstalledState = false;
+            bool blockDisableUser = true;
+            Func<string[], ActionResult> fakeAdb = args =>
+            {
+                string cmd = string.Join(" ", args);
+                if (cmd == "shell pm list packages --user 0")
+                    return new ActionResult { Success = true, Stdout = uninstalledState ? "package:com.android.settings\n" : "package:com.android.updater\n" };
+                if (cmd == "shell pm list packages -d --user 0")
+                    return new ActionResult { Success = true, Stdout = disabledState ? "package:com.android.updater\n" : "" };
+                if (cmd == "shell pm list packages -u")
+                    return new ActionResult { Success = true, Stdout = "package:com.android.updater\n" };
+                if (cmd == "shell pm disable-user --user 0 com.android.updater")
+                {
+                    if (blockDisableUser) return new ActionResult { Success = false, Stderr = "SecurityException: protected package" };
+                    disabledState = true;
+                    return new ActionResult { Success = true, Stdout = "Package com.android.updater new state: disabled-user" };
+                }
+                if (cmd == "shell pm uninstall -k --user 0 com.android.updater")
+                {
+                    uninstalledState = true;
+                    return new ActionResult { Success = true, Stdout = "Success" };
+                }
+                if (cmd == "shell cmd package install-existing com.android.updater")
+                {
+                    uninstalledState = false;
+                    return new ActionResult { Success = true, Stdout = "Package com.android.updater installed for user: 0" };
+                }
+                if (cmd == "shell pm enable --user 0 com.android.updater")
+                {
+                    disabledState = false;
+                    return new ActionResult { Success = true, Stdout = "Package com.android.updater new state: enabled" };
+                }
+                return new ActionResult { Success = false, Error = "Unexpected command: " + cmd };
+            };
+
+            var resFallback = DeviceService.DisableUpdatePackagesWithRunner(fakeAdb);
+            Assert(uninstalledState && resFallback[0].Contains("uninstalled for user 0"), "DisableUpdatePackages falls back to uninstall for user 0 when disable-user is blocked");
+
+            var resRestore = DeviceService.RestoreUpdatePackagesWithRunner(fakeAdb);
+            Assert(!uninstalledState && !disabledState && resRestore[0].Contains("enabled for user 0"), "RestoreUpdatePackages reinstalls and enables user-0 uninstalled updater");
+
+            blockDisableUser = false;
+            var resDirect = DeviceService.DisableUpdatePackagesWithRunner(fakeAdb);
+            Assert(disabledState && !uninstalledState && resDirect[0].Contains("disabled for user 0"), "DisableUpdatePackages disables updater directly when allowed");
+        }
+
         private static void TestDiagRepair()
         {
             string originalImei = "490154203237518";
-            Assert(BitConverter.ToString(DiagImeiRepair.EncodeImei(originalImei)) == "08-4A-09-51-24-30-32-57-81", "IMEI encoded to expected Qualcomm BCD bytes");
+            byte[] encodedBytes = DiagImeiRepair.EncodeImei(originalImei);
+            Assert(BitConverter.ToString(encodedBytes) == "08-4A-09-51-24-30-32-57-81", "IMEI encoded to expected Qualcomm BCD bytes");
+            Assert(DiagImeiRepair.DecodeImei(encodedBytes) == originalImei, "DecodeImei round-trips Qualcomm BCD bytes");
+            Assert(BitConverter.ToString(DiagImeiRepair.EncodeImei("222222222222222")) == "08-2A-22-22-22-22-22-22-22", "EncodeImei accepts any 15 non-zero digits without Luhn block");
+            bool shortRejected = false;
+            try { DiagImeiRepair.EncodeImei("12345"); } catch (ArgumentException) { shortRejected = true; }
+            Assert(shortRejected, "Rejects non-15-digit IMEI before transport");
+
+            var verPacket = new byte[55];
+            System.Text.Encoding.ASCII.GetBytes("Apr 20 2021").CopyTo(verPacket, 1);
+            System.Text.Encoding.ASCII.GetBytes("23:36:31").CopyTo(verPacket, 12);
+            System.Text.Encoding.ASCII.GetBytes("sm7150.g").CopyTo(verPacket, 39);
+            verPacket[49] = 255;
+            var diagVer = DiagPortProbe.ParseVersionResponse("COM4", verPacket);
+            Assert(diagVer != null && diagVer.CompileDate == "Apr 20 2021" && diagVer.CompileTime == "23:36:31" &&
+                   diagVer.MsmVersion == "sm7150.g" && diagVer.MobileModel == "255", "ParseVersionResponse extracts DIAG version fields");
+            Assert(DiagPortProbe.FormatMac(new byte[] { 0x4C, 0xF2, 0x02, 0x83, 0x27, 0x6C }, false) == "4CF20283276C" &&
+                   DiagPortProbe.FormatMac(new byte[] { 0x14, 0x89, 0x83, 0x02, 0xF2, 0x4C }, true) == "4CF202838914",
+                   "FormatMac handles normal and reversed BD_ADDR order");
             bool rejected = false;
             try { DiagImeiRepair.EncodeImei("000000000000000"); } catch (ArgumentException) { rejected = true; }
             Assert(rejected, "Rejects zero IMEI before transport");

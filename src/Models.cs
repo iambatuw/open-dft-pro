@@ -55,7 +55,12 @@ namespace OpenDFT
             get
             {
                 if (!string.IsNullOrEmpty(Model) && !string.IsNullOrEmpty(Product))
-                    return string.Format("{0}[{1}]:{2}", Model, Product, Serial);
+                {
+                    string baseLabel = string.Format("{0}[{1}]:{2}", Model, Product, Serial);
+                    return string.Equals(State, "device", StringComparison.OrdinalIgnoreCase)
+                        ? baseLabel
+                        : string.Format("{0} ({1})", baseLabel, State);
+                }
                 string name = !string.IsNullOrEmpty(Model) ? Model : (!string.IsNullOrEmpty(Device) ? Device : Serial);
                 return string.Format("{0} ({1})", name, State);
             }

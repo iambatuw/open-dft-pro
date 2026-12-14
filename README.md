@@ -17,11 +17,12 @@
   - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
   - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
   - Qualcomm DIAG COM portunda sürüm sorgusu yerel C# HDLC/CRC-16 koduyla yapılır; ADB radyo özeti ayrıca gösterilir.
-- **Xiaomi Fastboot**: `Services` ve `Fastboot Flash` görünümünde firmware klasöründeki `.img/.bin/.elf` dosyaları listelenir. Tek `.img` dosyası, mevcut bölüm güvenliği ve kullanıcı onayından sonra flash edilebilir.
-- **QCN dosya kontrolü**: Seçilen `.qcn/.xqcn` dosyasının boyutu ve SHA-256 özeti gösterilir.
+- **Xiaomi Fastboot**: `Services` (`Read Information`, `Set Active Slot A/B`, `Reboot Device/Bootloader/Fastbootd/Recovery`, `Safe Erase Cache/Userdata`, `Scan USB Ports`) ve `Fastboot Flash` görünümünde firmware klasöründeki (ve `images/` alt klasöründeki) `.img/.bin/.elf` dosyaları listelenir. Tek `.img` dosyası, mevcut bölüm güvenliği ve kullanıcı onayından sonra flash edilebilir.
+- **QCN / XQCN yedekleme ve geri yükleme (`QCN Tool`)**: Qualcomm DIAG portu üzerinden numaralı NV kayıtları (`0..maxId`) taranarak `.qcn` / `.xqcn` formatında `Documents\OpenDFT\Backups` altına otomatik kaydedilir ve yedek klasörü açılır. Geri yüklemede (`WRITE QCN`) yazmadan önce geri alma (rollback) yedeği ve günlük dosyası oluşturulur; `Skip IMEI Restore (NV 550)` varsayılan olarak etkindir. QCN içi IMEI düzenleme ve EFS dosya bölümü yazma uygulanmaz.
 - **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
-- **Xiaomi DIAG** — `Enable Diag(No Root)` yerel MiDiag APK seçimini ve ADB kurulumunu başlatır. Yayıncı kimliğini doğrulamaz. Kullanıcı uygulamayı telefonda açarken OpenDFT 30 saniye port tarar. Hedef Diagnostics portunu seçip `Read Info [Diag]` ile yanıtı kontrol edin. Sağ tık menüsündeki `Auto` sürüme göre arama ekranını açar.
-- **Xiaomi güncelleyici kontrolü**: `Disable Update(adb)` yalnızca `com.android.updater` paketini kullanıcı 0 için devre dışı bırakır ve sonucu doğrular. `Enable Update(adb)` aynı paketi yeniden etkinleştirir.
+- **Xiaomi DIAG** — `Enable Diag(No Root)` yerel MiDiag APK seçimini ve ADB kurulumunu başlatır. Yayıncı kimliğini doğrulamaz. Kullanıcı uygulamayı telefonda açarken OpenDFT 30 saniye port tarar ve bulduğu Diagnostics portunu seçer. Sağ tık menüsündeki `Auto` sürüme göre arama ekranını açar.
+- **Xiaomi güncelleyici kontrolü**: `Disable Update(adb)` önce `com.android.updater` paketini kullanıcı 0 için devre dışı bırakmayı dener; sistem engellerse (`SecurityException`) kullanıcı 0 için kaldırır (`pm uninstall -k --user 0`) ve sonucu doğrular. `Enable Update(adb)` aynı paketi yeniden kurar/etkinleştirir.
+- **Windows USB Sürücü Kurulumu (`Install Drivers ▾`)**: Yerel `.inf` veya `.zip` sürücü paketlerini (`usb_driver_r13-windows.zip` gibi) güvenli biçimde ayıklayıp `pnputil.exe /add-driver ... /install` (UAC onayı ile) kurar ve WMI üzerinden sürücüsü eksik (`ConfigManagerErrorCode != 0`) USB aygıtlarını tarar. Üçüncü taraf sürücü ikili dosyaları depoya gömülmez.
 - **Temp Root & Make Root Analizi (`Auto with adb`)**:
   - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
 
@@ -29,8 +30,8 @@
 
 ## Sınırlar ve Güvenlik
 
-- **Repair [Diag]** — Xiaomi Special içinden orijinal fabrika IMEI'si standart, indekslenmemiş Qualcomm NV 550 kaydına yazılabilir. Seçili Diagnostics COM portu kullanılır. Yazmadan önce 128 baytlık kayıt Belgeler/OpenDFT/Backups altında saklanır ve klasörü açılır. Yazma yanıtı ve geri okuma doğrulanır. SIM 2 seçimi, QCN yazma ve modem erişim kilidi açma uygulanmamıştır. Fiziksel cihaz uyumluluğu ve yeniden başlatma sonrası kalıcılık henüz doğrulanmamıştır.
-- **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super`) silme veya flash yapılmasını engeller.
+- **Repair [Diag]** — Xiaomi Special içinden orijinal fabrika IMEI'si Legacy, SIM 1 veya SIM 2 abonelik seçimiyle Qualcomm NV 550 kaydına yazılabilir. Seçili Diagnostics COM portu kullanılır. Yazmadan önce 128 baytlık kayıt `Belgeler/OpenDFT/Backups` altında saklanır ve klasörü açılır. Yazma yanıtı ve geri okuma doğrulanır. QCN içi IMEI düzenleme ve modem erişim kilidi açma uygulanmamıştır. Fiziksel cihaz uyumluluğu ve yeniden başlatma sonrası kalıcılık henüz doğrulanmamıştır.
+- **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super` ve `_a`/`_b` slot ekleri) silme veya flash yapılmasını engeller.
 
 ---
 
@@ -41,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (56 birim testi)
+- `tests\OpenDFT.Tests.exe` (84 birim testi)
 
 ## Güvenlik araştırması referansları
 

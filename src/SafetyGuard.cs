@@ -38,6 +38,18 @@ namespace OpenDFT
             return trimmed;
         }
 
+        public static bool IsCriticalPartition(string partition)
+        {
+            string normalized = (partition ?? "").Trim().ToLowerInvariant();
+            if (CriticalPartitions.Contains(normalized)) return true;
+            if (normalized.EndsWith("_a", StringComparison.Ordinal) || normalized.EndsWith("_b", StringComparison.Ordinal))
+            {
+                string baseName = normalized.Substring(0, normalized.Length - 2);
+                return CriticalPartitions.Contains(baseName);
+            }
+            return false;
+        }
+
         public static string ValidatePartitionName(string partition)
         {
             if (string.IsNullOrWhiteSpace(partition))
@@ -261,6 +273,13 @@ namespace OpenDFT
                         preview.Warning = "Switches from bootloader into userspace fastbootd.";
                         break;
 
+                    case "fastboot_reboot_recovery":
+                        preview.Args.Add("reboot");
+                        preview.Args.Add("recovery");
+                        preview.Risk = ActionRiskLevel.Low;
+                        preview.Warning = "Reboots device from Fastboot into Recovery / Mi Assistant.";
+                        break;
+
                     case "fastboot_boot_image":
                         string bootImgPath = ValidateLocalFilePath(req.LocalFilePath, ".img");
                         preview.Args.Add("boot");
@@ -282,7 +301,7 @@ namespace OpenDFT
                         string part = ValidatePartitionName(req.Partition);
                         preview.Args.Add("erase");
                         preview.Args.Add(part);
-                        if (CriticalPartitions.Contains(part))
+                        if (IsCriticalPartition(part))
                         {
                             preview.Risk = ActionRiskLevel.Blocked;
                             preview.Blocked = true;
@@ -307,7 +326,7 @@ namespace OpenDFT
                         preview.Args.Add("flash");
                         preview.Args.Add(flashPart);
                         preview.Args.Add(imgPath);
-                        if (CriticalPartitions.Contains(flashPart))
+                        if (IsCriticalPartition(flashPart))
                         {
                             preview.Risk = ActionRiskLevel.Blocked;
                             preview.Blocked = true;

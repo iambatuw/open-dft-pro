@@ -422,9 +422,20 @@ namespace OpenDFT
             var res = RunProcess(_fastbootPath, new[] { "-s", s, "getvar", "all" }, 10000);
             string combined = (res.Stdout ?? "") + "\n" + (res.Stderr ?? "");
             var info = OutputParsers.ParseFastbootGetvarAll(s, combined);
-            if (info.RawVars.Count == 0 || (string.IsNullOrWhiteSpace(info.Product) &&
-                string.IsNullOrWhiteSpace(info.BootloaderUnlocked) && string.IsNullOrWhiteSpace(info.CurrentSlot)))
-                throw new IOException("Fastboot getvar failed: " + (res.Error ?? "No variables returned."));
+            if (info.RawVars.Count == 0)
+            {
+                var sb = new StringBuilder();
+                foreach (var key in new[] { "product", "variant", "unlocked", "secure", "current-slot", "slot-count", "anti", "is-userspace", "serialno" })
+                {
+                    ThrowIfCancelled();
+                    var q = RunProcess(_fastbootPath, new[] { "-s", s, "getvar", key }, 4000);
+                    string text = ((q.Stdout ?? "") + "\n" + (q.Stderr ?? "")).Trim();
+                    if (!string.IsNullOrEmpty(text)) sb.AppendLine(text);
+                }
+                info = OutputParsers.ParseFastbootGetvarAll(s, sb.ToString());
+            }
+            if (info.RawVars.Count == 0)
+                throw new IOException("Fastboot getvar failed: " + (!string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : "No variables returned.")));
             ThrowIfCancelled();
             return info;
         }
@@ -545,17 +556,69 @@ namespace OpenDFT
         public List<string> DisableUpdatePackages(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            var logs = new List<string>();
-            var found = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", "com.android.updater" }, 8000);
-            if (!found.Success || !(found.Stdout ?? "").Contains("package:"))
-                throw new IOException("Xiaomi updater package com.android.updater was not found on this device.");
-            var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "disable-user", "--user", "0", "com.android.updater" }, 8000);
-            if (!res.Success) throw new IOException("Updater disable failed: " + (res.Error ?? res.Stderr ?? res.Stdout));
-            var check = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "-d", "--user", "0" }, 8000);
-            if (!check.Success || !PackageListContains(check.Stdout, "com.android.updater"))
-                throw new IOException("Updater disable command ran, but disabled state could not be verified.");
-            logs.Add("com.android.updater -> disabled for user 0 (verified)");
+            var logs = DisableUpdatePackagesWithRunner(args =>
+            {
+                ThrowIfCancelled();
+                var full = new List<string> { "-s", s };
+                full.AddRange(args);
+                return RunProcess(_adbPath, full, 8000);
+            });
             ThrowIfCancelled();
+            return logs;
+        }
+
+        public static List<string> DisableUpdatePackagesWithRunner(Func<string[], ActionResult> runAdb)
+        {
+            const string pkg = "com.android.updater";
+            var logs = new List<string>();
+            var activeList = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
+            var disabledList = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
+            if (disabledList != null && disabledList.Success && PackageListContains(disabledList.Stdout, pkg))
+            {
+                logs.Add(pkg + " -> already disabled for user 0");
+                return logs;
+            }
+
+            bool activeForUser0 = activeList != null && activeList.Success && PackageListContains(activeList.Stdout, pkg);
+            if (!activeForUser0)
+            {
+                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });
+                if (allUsers != null && allUsers.Success && PackageListContains(allUsers.Stdout, pkg))
+                {
+                    logs.Add(pkg + " -> already uninstalled for user 0");
+                    return logs;
+                }
+                var found = runAdb(new[] { "shell", "pm", "path", pkg });
+                if (found == null || !found.Success || !(found.Stdout ?? "").Contains("package:"))
+                    throw new IOException("Xiaomi updater package " + pkg + " was not found on this device.");
+            }
+
+            var res = runAdb(new[] { "shell", "pm", "disable-user", "--user", "0", pkg });
+            if (res != null && res.Success)
+            {
+                var check = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
+                if (check != null && check.Success && PackageListContains(check.Stdout, pkg))
+                {
+                    logs.Add(pkg + " -> disabled for user 0 (verified)");
+                    return logs;
+                }
+            }
+
+            // MIUI / HyperOS may block disable-user with SecurityException; fall back to uninstall for user 0 (-k preserves data, reversible via install-existing).
+            string disableErr = res == null ? "null result" : (!string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
+            var unRes = runAdb(new[] { "shell", "pm", "uninstall", "-k", "--user", "0", pkg });
+            bool unOk = unRes != null && unRes.Success && (unRes.Stdout ?? "").IndexOf("Failure", StringComparison.OrdinalIgnoreCase) < 0;
+            if (!unOk)
+            {
+                string unErr = unRes == null ? "null result" : (!string.IsNullOrEmpty(unRes.Error) ? unRes.Error : (!string.IsNullOrEmpty(unRes.Stderr) ? unRes.Stderr : unRes.Stdout));
+                throw new IOException("Updater disable (" + disableErr + ") and user-0 uninstall (" + unErr + ") both failed.");
+            }
+
+            var checkActive = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
+            if (checkActive == null || !checkActive.Success || PackageListContains(checkActive.Stdout, pkg))
+                throw new IOException("Updater uninstall command ran, but removal for user 0 could not be verified.");
+
+            logs.Add(pkg + " -> disable-user rejected (" + disableErr + "); uninstalled for user 0 (verified, reversible)");
             return logs;
         }
 
@@ -568,16 +631,51 @@ namespace OpenDFT
         public List<string> RestoreUpdatePackages(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            var found = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", "com.android.updater" }, 8000);
-            if (!found.Success || !(found.Stdout ?? "").Contains("package:"))
-                throw new IOException("Xiaomi updater package com.android.updater was not found on this device.");
-            var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "enable", "--user", "0", "com.android.updater" }, 8000);
-            if (!res.Success) throw new IOException("Updater restore failed: " + (res.Error ?? res.Stderr ?? res.Stdout));
-            var check = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "-d", "--user", "0" }, 8000);
-            if (!check.Success || PackageListContains(check.Stdout, "com.android.updater"))
-                throw new IOException("Updater enable command ran, but enabled state could not be verified.");
+            var logs = RestoreUpdatePackagesWithRunner(args =>
+            {
+                ThrowIfCancelled();
+                var full = new List<string> { "-s", s };
+                full.AddRange(args);
+                return RunProcess(_adbPath, full, 8000);
+            });
             ThrowIfCancelled();
-            return new List<string> { "com.android.updater -> enabled for user 0 (verified)" };
+            return logs;
+        }
+
+        public static List<string> RestoreUpdatePackagesWithRunner(Func<string[], ActionResult> runAdb)
+        {
+            const string pkg = "com.android.updater";
+            var activeList = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
+            bool activeForUser0 = activeList != null && activeList.Success && PackageListContains(activeList.Stdout, pkg);
+            if (!activeForUser0)
+            {
+                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });
+                if (allUsers == null || !allUsers.Success || !PackageListContains(allUsers.Stdout, pkg))
+                {
+                    var found = runAdb(new[] { "shell", "pm", "path", pkg });
+                    if (found == null || !found.Success || !(found.Stdout ?? "").Contains("package:"))
+                        throw new IOException("Xiaomi updater package " + pkg + " was not found on this device.");
+                }
+                var inst = runAdb(new[] { "shell", "cmd", "package", "install-existing", pkg });
+                if (inst == null || !inst.Success || (inst.Stdout ?? "").IndexOf("Failure", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    string err = inst == null ? "null result" : (!string.IsNullOrEmpty(inst.Error) ? inst.Error : (!string.IsNullOrEmpty(inst.Stderr) ? inst.Stderr : inst.Stdout));
+                    throw new IOException("Updater install-existing failed: " + err);
+                }
+            }
+
+            var res = runAdb(new[] { "shell", "pm", "enable", "--user", "0", pkg });
+            if (res == null || !res.Success)
+            {
+                string err = res == null ? "null result" : (!string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
+                throw new IOException("Updater restore failed: " + err);
+            }
+            var checkDis = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
+            var checkAct = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
+            if (checkDis == null || !checkDis.Success || PackageListContains(checkDis.Stdout, pkg) ||
+                checkAct == null || !checkAct.Success || !PackageListContains(checkAct.Stdout, pkg))
+                throw new IOException("Updater enable command ran, but enabled state could not be verified.");
+            return new List<string> { pkg + " -> enabled for user 0 (verified)" };
         }
 
         public string RefreshRadioDiagnostics(string serial)

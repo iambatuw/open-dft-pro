@@ -53,7 +53,6 @@ namespace OpenDFT
         private Border _rightWorkspace;
 
         // Dynamic Interactive Controls
-        private ComboBox _qcomProtoCombo;
         private ComboBox _modelCombo;
         private TextBox _modelSearchBox;
         private TextBlock _modelSpecText;
@@ -71,6 +70,8 @@ namespace OpenDFT
         private ListView _fwInspectListView;
         private ListBox _odinTarList;
         private List<PackageInfo> _cachedPackages = new List<PackageInfo>();
+        private string _lastApkDir;
+        private string _lastDriverDir;
         private readonly Dictionary<string, RadioButton> _radioOps = new Dictionary<string, RadioButton>();
 
         // DFT Pro Colors
@@ -164,7 +165,19 @@ namespace OpenDFT
 
             var leftStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             leftStack.Children.Add(CreateTopUtilButton("Screenshot", async () => await CaptureScreenshotAsync()));
-            leftStack.Children.Add(CreateTopUtilButton("Install Drivers", () => OpenDriverDiagnostics()));
+            var drvBtn = CreateTopUtilButton("Install Drivers ▾", () => { });
+            var drvMenu = new ContextMenu();
+            AddMenuItem(drvMenu, "Install Driver (.inf / .zip)...", async () => await InstallLocalDriverPackageAsync());
+            AddMenuItem(drvMenu, "Install Local SDK / drivers\\ INF", async () => await InstallDetectedLocalDriversAsync());
+            AddMenuItem(drvMenu, "Scan USB / Missing Drivers", () => OpenDriverDiagnostics(openDevMgmt: false));
+            AddMenuItem(drvMenu, "Open Device Manager (devmgmt.msc)", () => OpenDriverDiagnostics(openDevMgmt: true));
+            AddMenuItem(drvMenu, "Official Google USB Driver Page", () =>
+            {
+                try { Process.Start(new ProcessStartInfo("https://developer.android.com/studio/run/win-usb") { UseShellExecute = true }); }
+                catch (Exception ex) { AppendLog("#D32F2F", "Could not open URL: " + ex.Message); }
+            });
+            drvBtn.Click += (s, e) => { drvMenu.PlacementTarget = drvBtn; drvMenu.IsOpen = true; };
+            leftStack.Children.Add(drvBtn);
             leftStack.Children.Add(CreateTopUtilButton("Account", () => AppendLog(ColBluePrimary, "OpenDFT v4.0 Open-Source Community Edition (Offline / Zero Telemetry)")));
             leftStack.Children.Add(CreateTopUtilButton("Changelog", () => ShowChangelog()));
             leftStack.Children.Add(CreateTopUtilButton("DIAG Codes", () => ShowDialDiagReference()));
@@ -482,59 +495,139 @@ namespace OpenDFT
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var topSplit = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(225) });
+            topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(255) });
             topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var leftCard = new Border { BorderBrush = B("#D0D0D0"), BorderThickness = new Thickness(1), Background = Brushes.White, Padding = new Thickness(8) };
             var leftStack = new StackPanel();
-            leftStack.Children.Add(new TextBlock { Text = "Phone Model: Auto", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 5) });
-            _qcomProtoCombo = new ComboBox { Height = 24, Margin = new Thickness(0, 0, 0, 8), FontSize = 11 };
-            _qcomProtoCombo.Items.Add("Auto Detect (ADB / DIAG)");
-            _qcomProtoCombo.Items.Add("Qualcomm DIAG COM");
-            _qcomProtoCombo.Items.Add("ADB");
-            _qcomProtoCombo.Items.Add("Fastboot");
-            _qcomProtoCombo.SelectedIndex = 0;
-            leftStack.Children.Add(_qcomProtoCombo);
-            var repairBox = CreateDftGroupBox("Service");
-            var repairStack = new StackPanel();
-            var readAdb = new RadioButton { Content = "Read Information [adb]", GroupName = "XiaomiMainService", IsChecked = true, FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
-            var readDiag = new RadioButton { Content = "Read Information [Diag]", GroupName = "XiaomiMainService", FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
-            var scanDiag = new RadioButton { Content = "Scan DIAG / COM Port", GroupName = "XiaomiMainService", FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
-            repairStack.Children.Add(readAdb);
-            repairStack.Children.Add(readDiag);
-            repairStack.Children.Add(scanDiag);
-            var start = CreateDftBlueButton("Start", 28);
-            start.Margin = new Thickness(0, 6, 0, 0);
-            start.Click += async (s, e) =>
-            {
-                if (scanDiag.IsChecked == true) await RefreshAllConnectionsAsync(quiet: false);
-                else if (_qcomProtoCombo.SelectedIndex == 3) await ReadFullFastbootAsync();
-                else if (readDiag.IsChecked == true || _qcomProtoCombo.SelectedIndex == 1) await ReadRadioDiagAsync(requireDiag: true);
-                else await ReadFullInfoAdbAsync();
-            };
-            repairStack.Children.Add(start);
-            repairBox.Content = repairStack;
-            leftStack.Children.Add(repairBox);
-            var imeiGroup = CreateDftGroupBox("Repair [Diag] — Standard NV 550");
+            var imeiGroup = CreateDftGroupBox("Repair [Diag]");
             var imeiPanel = new StackPanel();
-            imeiPanel.Children.Add(new TextBlock { Text = "Original factory IMEI (15 digits). Non-indexed NV only; SIM 2 is not supported. Hardware validation pending.", TextWrapping = TextWrapping.Wrap, FontSize = 11 });
-            var imeiBox = new TextBox { MaxLength = 15, Height = 25, Margin = new Thickness(0, 5, 0, 5) };
-            imeiPanel.Children.Add(imeiBox);
-            var originalCheck = new CheckBox { Content = new TextBlock { Text = "Restore this device's original factory IMEI", TextWrapping = TextWrapping.Wrap }, FontSize = 11 };
+            var originalCheck = new CheckBox
+            {
+                Content = new TextBlock { Text = "View and accept original IMEI terms", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = B("#B45309") },
+                Margin = new Thickness(0, 2, 0, 7),
+                ToolTip = "Only restore this device's own original factory IMEI. Pre-write NV 550 backup is saved automatically."
+            };
             imeiPanel.Children.Add(originalCheck);
-            var repairButton = CreateDftBlueButton("Repair [Diag]", 28);
-            repairButton.IsEnabled = false;
-            Action updateRepair = () => repairButton.IsEnabled = originalCheck.IsChecked == true && OutputParsers.IsValidImei(imeiBox.Text) && imeiBox.Text != "000000000000000";
-            imeiBox.TextChanged += (s, e) => updateRepair();
+
+            var qcomModeCombo = new ComboBox { Height = 25, Margin = new Thickness(0, 0, 0, 7), FontSize = 11 };
+            qcomModeCombo.Items.Add("QCOM");
+            qcomModeCombo.Items.Add("QCOM (Legacy NV 550)");
+            qcomModeCombo.SelectedIndex = 0;
+            imeiPanel.Children.Add(qcomModeCombo);
+
+            TextBox imei1Box, imei2Box;
+            TextBlock imei1Count, imei2Count;
+            CheckBox imei1Chk, imei2Chk;
+            Border imei1Border, imei2Border;
+
+            imeiPanel.Children.Add(CreateDiagImeiRow("000000000000000", "Check to enter IMEI 1 (SIM 1 / Legacy)", out imei1Box, out imei1Count, out imei1Chk, out imei1Border));
+            imeiPanel.Children.Add(CreateDiagImeiRow("000000000000000", "Check to enter IMEI 2 (SIM 2)", out imei2Box, out imei2Count, out imei2Chk, out imei2Border));
+
+            var imeiHint = new TextBlock { Text = "Accept terms and check a slot box to type", FontSize = 10, Foreground = B("#666666"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 7) };
+            imeiPanel.Children.Add(imeiHint);
+
+            var wrenchIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M14.7,6.3a1,1 0 0,0 0,1.4l1.6,1.6a1,1 0 0,0 1.4,0l3.77,-3.77a6,6 0 0,1 -7.94,7.94l-6.91,6.91a2.12,2.12 0 0,1 -3,-3l6.91,-6.91a6,6 0 0,1 7.94,-7.94l-3.76,3.76z"),
+                Fill = B("#888888"),
+                Width = 12,
+                Height = 12,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var repairContent = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            repairContent.Children.Add(wrenchIcon);
+            repairContent.Children.Add(new TextBlock { Text = "Repair [Diag]", VerticalAlignment = VerticalAlignment.Center });
+            var repairButton = new Button { Content = repairContent, Height = 29, Style = StyleBlue, FontSize = 11, Padding = new Thickness(6, 1, 6, 1), IsEnabled = false };
+
+            Func<string, bool> isValid15Digits = s => !string.IsNullOrEmpty(s) && s.Length == 15 && s.All(c => c >= '0' && c <= '9') && !s.All(c => c == '0');
+
+            Action updateRepair = () =>
+            {
+                bool legacyMode = qcomModeCombo.SelectedIndex == 1;
+                imei2Chk.IsEnabled = !legacyMode;
+                if (legacyMode) imei2Chk.IsChecked = false;
+
+                imei1Box.IsEnabled = imei1Chk.IsChecked == true;
+                imei2Box.IsEnabled = !legacyMode && imei2Chk.IsChecked == true;
+
+                Func<TextBox, TextBlock, CheckBox, Border, bool> updateRow = (box, cnt, chk, bdr) =>
+                {
+                    string raw = (box.Text ?? "").Trim();
+                    cnt.Text = raw.Length.ToString();
+                    bool ok = isValid15Digits(raw);
+                    bool active = chk.IsChecked == true && chk.IsEnabled;
+                    box.Foreground = active ? B("#111111") : B("#9CA3AF");
+                    if (!active)
+                    {
+                        bdr.Background = B("#F3F4F6");
+                        bdr.BorderBrush = B("#D1D5DB");
+                        cnt.Foreground = B("#9CA3AF");
+                    }
+                    else if (raw.Length > 0 && !ok)
+                    {
+                        bdr.Background = Brushes.White;
+                        bdr.BorderBrush = B("#D32F2F");
+                        cnt.Foreground = B("#B91C1C");
+                    }
+                    else if (ok)
+                    {
+                        bdr.Background = Brushes.White;
+                        bdr.BorderBrush = B("#1B8A5A");
+                        cnt.Foreground = B("#1B8A5A");
+                    }
+                    else
+                    {
+                        bdr.Background = Brushes.White;
+                        bdr.BorderBrush = B(ColBluePrimary);
+                        cnt.Foreground = B("#888888");
+                    }
+                    return !active || ok;
+                };
+
+                bool row1Valid = updateRow(imei1Box, imei1Count, imei1Chk, imei1Border);
+                bool row2Valid = updateRow(imei2Box, imei2Count, imei2Chk, imei2Border);
+                int checkedCount = (imei1Chk.IsChecked == true ? 1 : 0) + (imei2Chk.IsEnabled && imei2Chk.IsChecked == true ? 1 : 0);
+                bool termsOk = originalCheck.IsChecked == true;
+                bool ready = termsOk && checkedCount > 0 && row1Valid && row2Valid;
+                repairButton.IsEnabled = ready;
+                wrenchIcon.Fill = ready ? Brushes.White : B("#888888");
+
+                if (!termsOk) { imeiHint.Text = "Accept terms above to enable Repair [Diag]"; imeiHint.Foreground = B("#666666"); }
+                else if (checkedCount == 0) { imeiHint.Text = "Check slot box on the right to enter IMEI"; imeiHint.Foreground = B(ColBluePrimary); }
+                else if (!row1Valid || !row2Valid) { imeiHint.Text = "Enter 15 numeric digits (non-zero)"; imeiHint.Foreground = B("#B91C1C"); }
+                else { imeiHint.Text = "Ready — automatic NV 550 backup before write"; imeiHint.Foreground = B("#1B8A5A"); }
+            };
+
+            qcomModeCombo.SelectionChanged += (s, e) => updateRepair();
             originalCheck.Checked += (s, e) => updateRepair();
             originalCheck.Unchecked += (s, e) => updateRepair();
-            repairButton.Click += async (s, e) => await RepairOriginalImeiAsync(imeiBox.Text);
+            imei1Box.TextChanged += (s, e) => updateRepair();
+            imei2Box.TextChanged += (s, e) => updateRepair();
+            imei1Chk.Checked += (s, e) => { updateRepair(); imei1Box.Focus(); };
+            imei1Chk.Unchecked += (s, e) => updateRepair();
+            imei2Chk.Checked += (s, e) => { updateRepair(); imei2Box.Focus(); };
+            imei2Chk.Unchecked += (s, e) => updateRepair();
+            updateRepair();
+
+            repairButton.Click += async (s, e) =>
+            {
+                var slots = new List<KeyValuePair<int, string>>();
+                bool legacyMode = qcomModeCombo.SelectedIndex == 1;
+                if (imei1Chk.IsChecked == true)
+                    slots.Add(new KeyValuePair<int, string>(legacyMode ? -1 : 0, imei1Box.Text.Trim()));
+                if (!legacyMode && imei2Chk.IsChecked == true)
+                    slots.Add(new KeyValuePair<int, string>(1, imei2Box.Text.Trim()));
+                await RepairOriginalImeiSlotsAsync(slots);
+            };
             imeiPanel.Children.Add(repairButton);
             imeiGroup.Content = imeiPanel;
             leftStack.Children.Add(imeiGroup);
-            var miDiag = CreateDftBlueButton("Install MiDiag.apk...", 25);
-            miDiag.Margin = new Thickness(0, 5, 0, 0);
+            var miDiag = CreateDftBlueButton("Install MiDiag.apk...", 26);
+            miDiag.Margin = new Thickness(0, 6, 0, 0);
             miDiag.Click += async (s, e) => await InstallLocalMiDiagAsync();
             leftStack.Children.Add(miDiag);
 
@@ -659,7 +752,11 @@ namespace OpenDFT
                     Tuple.Create("fb_slot_a", "Set Active Slot A"),
                     Tuple.Create("fb_slot_b", "Set Active Slot B"),
                     Tuple.Create("fb_reb_sys", "Reboot Device"),
+                    Tuple.Create("fb_reb_bl", "Reboot Bootloader"),
                     Tuple.Create("fb_reb_fbd", "Reboot Fastbootd"),
+                    Tuple.Create("fb_reb_rec", "Reboot Recovery"),
+                    Tuple.Create("fb_erase_cache", "Safe Erase Cache"),
+                    Tuple.Create("fb_erase_userdata", "Erase Userdata (Factory Reset)"),
                     Tuple.Create("ports_scan", "Scan USB Ports")
                 }));
                 var start = CreateDftBlueButton("Start", 29);
@@ -695,11 +792,18 @@ namespace OpenDFT
                 var dialog = new OpenFileDialog { Filter = "Firmware files (*.img;*.bin;*.elf)|*.img;*.bin;*.elf|All files (*.*)|*.*", Title = "Select any file in the firmware folder" };
                 if (dialog.ShowDialog() != true) return;
                 string folder = Path.GetDirectoryName(dialog.FileName);
+                string imagesSubdir = Path.Combine(folder, "images");
+                var rootFiles = Directory.GetFiles(folder).Where(p => new[] { ".img", ".bin", ".elf" }.Contains(Path.GetExtension(p).ToLowerInvariant())).ToList();
+                if (rootFiles.Count == 0 && Directory.Exists(imagesSubdir))
+                {
+                    folder = imagesSubdir;
+                    rootFiles = Directory.GetFiles(folder).Where(p => new[] { ".img", ".bin", ".elf" }.Contains(Path.GetExtension(p).ToLowerInvariant())).ToList();
+                }
                 pathBox.Text = folder;
                 fileList.Items.Clear();
                 try
                 {
-                    foreach (var file in Directory.GetFiles(folder).Where(p => new[] { ".img", ".bin", ".elf" }.Contains(Path.GetExtension(p).ToLowerInvariant())).Take(500))
+                    foreach (var file in rootFiles.Take(500))
                     {
                         var info = new FileInfo(file);
                         fileList.Items.Add(new FirmwarePartEntry
@@ -1343,47 +1447,99 @@ namespace OpenDFT
             return grid;
         }
 
-        private UIElement BuildNestedQcnToolView()
+        private static FrameworkElement CreateDiagImeiRow(string placeholder, string checkToolTip, out TextBox box, out TextBlock counter, out CheckBox check, out Border boxBorder)
         {
-            var gb = CreateDftGroupBox("QCN Tool — Device & Backup Checks");
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock
-            {
-                Text = "Select a Qualcomm backup to record its size and SHA-256 fingerprint before any restore work. QCN and MediaTek NVRAM use different formats.",
-                FontSize = 11,
-                Foreground = B("#555555"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var g = CreateTwoColumnBlueGrid();
-            AddGridBtn(g, 0, 0, "Read DIAG / Radio Status", async () => await ReadRadioDiagAsync(requireDiag: true));
-            AddGridBtn(g, 0, 1, "Select QCN / xQCN Backup", () =>
-            {
-                var dlg = new OpenFileDialog { Filter = "Qualcomm QCN (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
-                if (dlg.ShowDialog() == true)
-                {
-                    try
-                    {
-                        var fi = new FileInfo(dlg.FileName);
-                        AppendLogRaw(ColBluePrimary, "Selected Qualcomm Backup");
-                        AppendLogField("File Name", fi.Name);
-                        AppendLogField("Size", string.Format("{0:0.0} KB ({1} bytes)", fi.Length / 1024.0, fi.Length));
-                        using (var stream = fi.OpenRead())
-                        using (var sha = SHA256.Create())
-                            AppendLogField("SHA-256", BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""));
-                        AppendLogRaw(ColBluePrimary, "Operation: Backup File Checked");
-                    }
-                    catch (Exception ex) { AppendLog("#D32F2F", "QCN backup cannot be read: " + ex.Message); }
-                }
-            });
-            AddGridBtn(g, 1, 0, "List Device Partitions", async () => await DumpPartitionsToLogAsync());
-            AddGridBtn(g, 1, 1, "Export Device Snapshot", async () => await ExportDiagnosticSnapshotAsync());
-            sp.Children.Add(g);
-            gb.Content = sp;
-            return gb;
+            boxBorder = new Border { BorderBrush = B("#D1D5DB"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = B("#F3F4F6"), Height = 27 };
+            var inner = new Grid();
+            inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var ph = new TextBlock { Text = placeholder, Foreground = B("#9CA3AF"), FontSize = 11.5, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0), IsHitTestVisible = false };
+            var tb = new TextBox { MaxLength = 15, IsEnabled = false, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Padding = new Thickness(5, 0, 2, 0) };
+            tb.PreviewTextInput += (s, e) => { e.Handled = e.Text.Any(c => c < '0' || c > '9'); };
+            tb.TextChanged += (s, e) => ph.Visibility = string.IsNullOrEmpty(tb.Text) ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetColumn(ph, 0);
+            Grid.SetColumn(tb, 0);
+            inner.Children.Add(ph);
+            inner.Children.Add(tb);
+
+            var cnt = new TextBlock { Text = "0", Foreground = B("#9CA3AF"), FontSize = 10.5, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
+            Grid.SetColumn(cnt, 1);
+            inner.Children.Add(cnt);
+
+            boxBorder.Child = inner;
+            Grid.SetColumn(boxBorder, 0);
+            row.Children.Add(boxBorder);
+
+            check = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), ToolTip = checkToolTip };
+            Grid.SetColumn(check, 1);
+            row.Children.Add(check);
+
+            box = tb;
+            counter = cnt;
+            return row;
         }
 
+        private static string SubscriptionLabel(int sub)
+        {
+            return sub == -1 ? "Legacy / default" : "SIM " + (sub + 1) + " (index " + (sub + 1) + ")";
+        }
+
+        private static ComboBox CreateSubscriptionCombo()
+        {
+            var combo = new ComboBox { Height = 24, Width = 148, FontSize = 11, Margin = new Thickness(0, 0, 12, 0) };
+            for (int sub = -1; sub <= 1; sub++) combo.Items.Add(SubscriptionLabel(sub));
+            combo.SelectedIndex = 0;
+            return combo;
+        }
+
+        private UIElement BuildNestedQcnToolView()
+        {
+            var group = CreateDftGroupBox("Read & Write Security");
+            var panel = new StackPanel();
+            var options = new WrapPanel { Margin = new Thickness(0, 2, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+            var xml = new CheckBox { Content = "XQCN", IsChecked = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
+            var skip = new CheckBox { Content = "Skip IMEI Restore", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
+            var subscription = CreateSubscriptionCombo();
+            var rangeLabel = new TextBlock { Text = "NV 0–", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Margin = new Thickness(0, 0, 4, 0) };
+            var maxId = new TextBox { Text = "8191", Width = 58, Height = 24, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 11 };
+            options.Children.Add(xml);
+            options.Children.Add(skip);
+            options.Children.Add(subscription);
+            options.Children.Add(rangeLabel);
+            options.Children.Add(maxId);
+            panel.Children.Add(options);
+            var buttons = CreateTwoColumnBlueGrid();
+            AddGridBtn(buttons, 0, 0, "READ QCN", async () =>
+            {
+                int limit;
+                if (!int.TryParse(maxId.Text, out limit) || limit < 0 || limit > 65535) { AppendLog("#D32F2F", "Enter a maximum NV ID from 0 to 65535."); return; }
+                await RunQcnOperationAsync(false, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, limit);
+            });
+            AddGridBtn(buttons, 0, 1, "WRITE QCN", async () => await RunQcnOperationAsync(true, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, 0));
+            AddGridBtn(buttons, 1, 0, "Read Info [Diag]", async () => await ReadRadioDiagAsync(true));
+            AddGridBtn(buttons, 1, 1, "Inspect QCN / XQCN", async () =>
+            {
+                var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
+                if (dialog.ShowDialog(this) != true) return;
+                try
+                {
+                    var records = await Task.Run(() => QcnFile.Load(dialog.FileName));
+                    AppendLogField("File", dialog.FileName);
+                    AppendLogField("Size", string.Format("{0:N0} bytes", new FileInfo(dialog.FileName).Length));
+                    AppendLogField("SHA-256", ComputeFileSha256(dialog.FileName));
+                    AppendLogField("NV records", records.Count.ToString());
+                    AppendLogField("Contains NV 550", records.Any(r => r.Item == 550) ? "Yes" : "No");
+                    foreach (var items in records.GroupBy(r => r.Subscription)) AppendLogField(SubscriptionLabel(items.Key), items.Count().ToString());
+                }
+                catch (Exception ex) { AppendLog("#D32F2F", "QCN inspection failed: " + ex.Message); }
+            });
+            panel.Children.Add(buttons); group.Content = panel; return group;
+        }
         private UIElement BuildNestedPartitionsView()
         {
             var grid = new Grid();
@@ -1408,7 +1564,7 @@ namespace OpenDFT
             row1.Children.Add(slotB);
 
             _erasePartCombo = new ComboBox { Width = 92, Height = 24, Margin = new Thickness(4, 0, 5, 0) };
-            _erasePartCombo.Items.Add("cache"); _erasePartCombo.Items.Add("metadata"); _erasePartCombo.SelectedIndex = 0;
+            _erasePartCombo.Items.Add("cache"); _erasePartCombo.Items.Add("metadata"); _erasePartCombo.Items.Add("userdata"); _erasePartCombo.SelectedIndex = 0;
             row1.Children.Add(_erasePartCombo);
 
             var eraseBtn = new Button { Content = "Safe Erase", Width = 80, Height = 24, Style = StyleDanger, FontSize = 11 };
@@ -1448,7 +1604,7 @@ namespace OpenDFT
         {
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = "Mi Assistant / ADB Sideload Official Recovery OTA Update (.zip)", Foreground = B("#222222"), FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            sp.Children.Add(new TextBlock { Text = "Connect device in Recovery > 'Connect with MiAssistant' (appears as 'sideload'), select official signed .zip and click Start.", Foreground = B("#555555"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+            sp.Children.Add(new TextBlock { Text = "Connect device in Recovery > 'Connect with MiAssistant' (appears as 'sideload'), select official signed .zip and click Start. Critical modem/EFS partition wiping is blocked by SafetyGuard.", Foreground = B("#555555"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             var browse = new Button { Content = "Browse .zip", Width = 85, Height = 25, Style = StyleGray, Margin = new Thickness(6, 0, 0, 0) };
             browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Official Recovery ZIP (*.zip)|*.zip" }; if (dlg.ShowDialog() == true) _sideloadZipBox.Text = dlg.FileName; };
@@ -1456,9 +1612,25 @@ namespace OpenDFT
             _sideloadZipBox = new TextBox { Height = 25, BorderBrush = B(ColBorderDark), Padding = new Thickness(5, 2, 5, 2) };
             dock.Children.Add(_sideloadZipBox);
             sp.Children.Add(dock);
-            var flashZipBtn = CreateDftBlueButton("Start ADB Sideload (.zip)", 26); flashZipBtn.Width = 200; flashZipBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var flashZipBtn = CreateDftBlueButton("Start ADB Sideload (.zip)", 26); flashZipBtn.Width = 180; flashZipBtn.Margin = new Thickness(0, 0, 8, 6);
             flashZipBtn.Click += async (s, e) => await RunGuardedAdbAction("adb_sideload_zip", "ADB Sideload OTA ZIP", localFile: _sideloadZipBox.Text);
-            sp.Children.Add(flashZipBtn);
+            btnRow.Children.Add(flashZipBtn);
+            var checkBtn = CreateDftBlueButton("Check Sideload Connection", 26); checkBtn.Width = 175; checkBtn.Margin = new Thickness(0, 0, 8, 6);
+            checkBtn.Click += async (s, e) =>
+            {
+                await RefreshAllConnectionsAsync(quiet: false);
+                var sl = _adbDevices.Where(d => string.Equals(d.State, "sideload", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (sl.Count > 0)
+                    foreach (var d in sl) AppendLog("#1B8A5A", "Mi Assistant sideload ready: " + d.DisplayLabel);
+                else
+                    AppendLog("#555555", "No device currently in 'sideload' state. Use Reboot Recovery / Mi Assistant if needed.");
+            };
+            btnRow.Children.Add(checkBtn);
+            var recBtn = CreateDftBlueButton("Reboot Recovery / Mi Assistant", 26); recBtn.Width = 195; recBtn.Margin = new Thickness(0, 0, 0, 6);
+            recBtn.Click += async (s, e) => await RunGuardedAdbAction("adb_reboot_recovery", "Reboot Recovery / Mi Assistant");
+            btnRow.Children.Add(recBtn);
+            sp.Children.Add(btnRow);
             return sp;
         }
 
@@ -1531,7 +1703,9 @@ namespace OpenDFT
                 case "fb_reb_sys": await RunGuardedFastbootAction("fastboot_reboot", "Fastboot -> Reboot System"); break;
                 case "fb_reb_bl": await RunGuardedFastbootAction("fastboot_reboot_bootloader", "Fastboot -> Reboot Bootloader"); break;
                 case "fb_reb_fbd": await RunGuardedFastbootAction("fastboot_reboot_fastbootd", "Fastboot -> Fastbootd"); break;
+                case "fb_reb_rec": await RunGuardedFastbootAction("fastboot_reboot_recovery", "Fastboot -> Reboot Recovery"); break;
                 case "fb_erase_cache": await RunGuardedFastbootAction("fastboot_erase_partition", "Safe Erase cache", partition: "cache"); break;
+                case "fb_erase_userdata": await RunGuardedFastbootAction("fastboot_erase_partition", "Safe Erase userdata", partition: "userdata"); break;
                 case "ports_scan": await RefreshAllConnectionsAsync(quiet: false); break;
             }
         }
@@ -1719,11 +1893,13 @@ namespace OpenDFT
 
         private async Task ReadFullFastbootAsync()
         {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             string serial = SelectedFastbootSerial();
             if (serial == null) { AppendLog("#D32F2F", "No Fastboot device connected! Boot into Fastboot first."); return; }
 
             var sw = Stopwatch.StartNew();
             StartOperationRaw("Connecting via Fastboot [" + serial + "]...");
+            _rightWorkspace.IsEnabled = false;
             try
             {
                 var info = await Task.Run(() => _service.ReadFastbootInfo(serial));
@@ -1739,7 +1915,7 @@ namespace OpenDFT
                 AppendLogRaw("#1B8A5A", "Operation: Read Info [Fastboot] [Success]");
             }
             catch (Exception ex) { AppendLogRaw("#D32F2F", "Fastboot read failed: " + ex.Message); }
-            finally { EndOperation(); }
+            finally { _rightWorkspace.IsEnabled = true; EndOperation(); }
         }
 
         private async Task ReadRadioDiagAsync(bool requireDiag = false)
@@ -1754,12 +1930,38 @@ namespace OpenDFT
                 AppendLogRaw("#D32F2F", "Scan PORT and select the Diagnostics COM port. EDL 9008 is not DIAG.");
                 return;
             }
-            if (requireDiag)
+            if (requireDiag || diagPort != null)
             {
-                var probe = await Task.Run(() => DiagPortProbe.ReadVersion(diagPort.ComPort));
-                AppendLogRaw(probe.Success ? "#1B8A5A" : "#D32F2F", probe.Success ? probe.Stdout : probe.Error);
-                if (!probe.Success || serial == null) return;
-                AppendLogField("Separate ADB source", serial);
+                var swDiag = Stopwatch.StartNew();
+                StartOperationRaw("Read Information [Diag] (" + diagPort.ComPort + ")");
+                try
+                {
+                    string diagErr = null;
+                    var diagInfo = await Task.Run(() => DiagPortProbe.ReadDiagDeviceInfo(diagPort.ComPort, out diagErr));
+                    swDiag.Stop();
+                    if (diagInfo == null)
+                    {
+                        AppendLogRaw("#D32F2F", diagErr ?? "DIAG read failed.");
+                        if (requireDiag) return;
+                    }
+                    else
+                    {
+                        AppendLogField("Connect Device", "OK (" + diagPort.ComPort + ")");
+                        if (!string.IsNullOrEmpty(diagInfo.CompileDate)) AppendLogField("Compile Date", diagInfo.CompileDate);
+                        if (!string.IsNullOrEmpty(diagInfo.CompileTime)) AppendLogField("Compile Time", diagInfo.CompileTime);
+                        if (!string.IsNullOrEmpty(diagInfo.MsmVersion)) AppendLogField("MSM Version", diagInfo.MsmVersion);
+                        if (!string.IsNullOrEmpty(diagInfo.MobileModel)) AppendLogField("Mobile Model", diagInfo.MobileModel);
+                        AppendLogField("IMEI 1 [Diag]", diagInfo.Imei1 ?? "Protected / Unavailable");
+                        AppendLogField("IMEI 2 [Diag]", diagInfo.Imei2 ?? "Protected / Unavailable");
+                        if (!string.IsNullOrEmpty(diagInfo.WifiMac)) AppendLogField("WIFI MAC", diagInfo.WifiMac);
+                        if (!string.IsNullOrEmpty(diagInfo.BtMac)) AppendLogField("BT MAC", diagInfo.BtMac);
+                        AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swDiag.Elapsed.Minutes, swDiag.Elapsed.Seconds));
+                        AppendLogRaw("#1B8A5A", "Operation: Read Info [Diag] [Success]");
+                        if (serial == null) return;
+                        AppendLogField("Separate ADB source", serial);
+                    }
+                }
+                finally { EndOperation(); }
             }
             if (serial == null)
             {
@@ -1798,36 +2000,225 @@ namespace OpenDFT
             AppendLogRaw("#555555", "If the port does not appear, check the phone's dialer screen and scan COM ports. A local MiDiag APK can be selected from this button's right-click menu.");
         }
 
-        private async Task RepairOriginalImeiAsync(string imei)
+        private static string CreateBackupFolder(string port, string tag)
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OpenDFT", "Backups",
+                DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + port + "_" + tag + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private void OpenBackupFolder(string label, string backupFolder)
+        {
+            if (string.IsNullOrEmpty(backupFolder)) return;
+            AppendLogField(label, backupFolder);
+            try { Process.Start(new ProcessStartInfo(backupFolder) { UseShellExecute = true }); }
+            catch (Exception ex) { AppendLog("#555555", "Could not open backup folder: " + ex.Message); }
+        }
+
+        private static string ComputeFileSha256(string path)
+        {
+            using (var stream = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+        }
+
+        private void SetProgressPercent(int current, int total)
+        {
+            if (total <= 0) return;
+            double pct = Math.Min(100.0, Math.Max(0.0, (100.0 * current) / total));
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isBusy) return;
+                _progressBar.IsIndeterminate = false;
+                _progressBar.Value = pct;
+                _progressText.Foreground = pct > 50 ? Brushes.White : B("#111111");
+                _progressText.Text = string.Format("{0:0}% ({1}/{2})", pct, current, total);
+            }));
+        }
+
+        private async Task RunQcnOperationAsync(bool write, bool useXml, bool skipImei, int subscription, int maxId)
         {
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             int index = _portCombo.SelectedIndex - _fastbootDevices.Count;
             var selected = index >= 0 && index < _comPorts.Count ? _comPorts[index] : null;
             if (!DiagPortProbe.IsCandidate(selected)) { AppendLog("#D32F2F", "Select the target Diagnostics COM port first."); return; }
-            if (MessageBox.Show(this, "Restore the entered factory IMEI on " + selected.DisplayLabel + "?\n\nUses standard, non-indexed NV 550. The SIM mapping is determined by modem firmware. This does not select SIM 2.\nA raw NV backup will be saved before writing. Modem service may be affected. Physical-device validation is pending.",
-                "Repair [Diag]", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
             string backupFolder = null;
-            StartOperationRaw("Repair [Diag] on " + selected.ComPort);
+            if (!write)
+            {
+                var swReadQcn = Stopwatch.StartNew();
+                StartOperationRaw("READ QCN (" + (useXml ? "XQCN" : "QCN") + ") on " + selected.ComPort + " [" + SubscriptionLabel(subscription) + "]");
+                _rightWorkspace.IsEnabled = false;
+                _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
+                _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
+                try
+                {
+                    int lastUi = -64;
+                    var records = await Task.Run(() =>
+                    {
+                        using (var session = new DiagNvSession(selected.ComPort))
+                        {
+                            return NvBackupService.Scan(session.Exchange, subscription, maxId, () => _service.IsCancelled, (cur, tot) =>
+                            {
+                                if (cur - lastUi >= 64 || cur == tot) { lastUi = cur; SetProgressPercent(cur, tot); }
+                            });
+                        }
+                    });
+                    backupFolder = CreateBackupFolder(selected.ComPort, "qcn");
+                    string subTag = subscription == -1 ? "legacy" : "sim" + (subscription + 1);
+                    string ext = useXml ? ".xqcn" : ".qcn";
+                    string filePath = Path.Combine(backupFolder, "qcn_backup_" + selected.ComPort + "_" + subTag + ext);
+                    await Task.Run(() =>
+                    {
+                        QcnFile.Save(filePath, records);
+                        var verified = QcnFile.Load(filePath);
+                        if (verified.Count != records.Count) throw new IOException("Saved QCN verification count mismatch.");
+                    });
+                    swReadQcn.Stop();
+                    string sha = ComputeFileSha256(filePath);
+                    File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
+                        "Format: " + (useXml ? "XQCN" : "QCN") + " (numbered NV backup)\r\nPort: " + selected.ComPort +
+                        "\r\nSubscription: " + subscription + "\r\nRange: 0-" + maxId +
+                        "\r\nRecords: " + records.Count + "\r\nFile: " + Path.GetFileName(filePath) +
+                        "\r\nSHA256: " + sha + "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
+                    AppendLogField("Saved path", filePath);
+                    AppendLogField("NV records saved", records.Count.ToString());
+                    AppendLogField("SHA-256", sha);
+                    AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swReadQcn.Elapsed.Minutes, swReadQcn.Elapsed.Seconds));
+                    AppendLogRaw("#1B8A5A", "READ QCN completed and verified.");
+                }
+                catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "READ QCN cancelled before saving."); }
+                catch (Exception ex) { AppendLogRaw("#D32F2F", "READ QCN: " + ex.Message); }
+                finally
+                {
+                    _rightWorkspace.IsEnabled = true;
+                    _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
+                    _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
+                    EndOperation();
+                    OpenBackupFolder("QCN backup folder", backupFolder);
+                }
+                return;
+            }
+
+            var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn", Title = "Select QCN / XQCN backup to restore" };
+            if (dialog.ShowDialog(this) != true) return;
+
+            List<NvRecord> source;
+            try
+            {
+                source = await Task.Run(() => QcnFile.Load(dialog.FileName));
+            }
+            catch (Exception ex)
+            {
+                AppendLog("#D32F2F", "QCN load failed: " + ex.Message);
+                return;
+            }
+
+            int targetCount = source.Count(r => !skipImei || r.Item != 550);
+            if (targetCount == 0)
+            {
+                AppendLog("#D32F2F", "No NV records remain to restore after Skip IMEI (NV 550) filter.");
+                return;
+            }
+
+            bool containsImei = source.Any(r => r.Item == 550);
+            string imeiNote = skipImei
+                ? "NV 550 (IMEI) will be SKIPPED."
+                : (containsImei
+                    ? "WARNING: NV 550 (IMEI) WILL BE RESTORED from this file. Only restore a backup originally taken from this exact device!"
+                    : "Note: This backup does not contain NV 550.");
+            string subSummary = string.Join(", ", source.GroupBy(r => r.Subscription).Select(g => SubscriptionLabel(g.Key) + ": " + g.Count()));
+            if (MessageBox.Show(this,
+                string.Format("Restore {0} NV records from '{1}' on {2}?\n\nStreams: {3}\n{4}\n\nA pre-write rollback backup and journal will be saved automatically before writing.",
+                    targetCount, Path.GetFileName(dialog.FileName), selected.DisplayLabel, subSummary, imeiNote),
+                "WRITE QCN", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            var swWriteQcn = Stopwatch.StartNew();
+            StartOperationRaw("WRITE QCN on " + selected.ComPort + " (" + targetCount + " records)");
             _rightWorkspace.IsEnabled = false;
             _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
             _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
             try
             {
-                await Task.Run(() => DiagImeiRepair.RepairPort(selected.ComPort, imei, original =>
+                int restored = await Task.Run(() =>
                 {
-                    backupFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OpenDFT", "Backups",
-                        DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + selected.ComPort + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                    Directory.CreateDirectory(backupFolder);
-                    string filePath = Path.Combine(backupFolder, "nv550.original.bin");
+                    string journalPath = null;
+                    string rollbackExt = useXml ? ".xqcn" : ".qcn";
+                    using (var session = new DiagNvSession(selected.ComPort))
+                    {
+                        return NvBackupService.Restore(session.Exchange, source, skipImei, originals =>
+                        {
+                            backupFolder = CreateBackupFolder(selected.ComPort, "qcn_rollback");
+                            journalPath = Path.Combine(backupFolder, "journal.txt");
+                            string rollbackPath = Path.Combine(backupFolder, "rollback_before_write" + rollbackExt);
+                            QcnFile.Save(rollbackPath, originals);
+                            File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
+                                "Rollback Format: " + (useXml ? "XQCN" : "QCN") + "\r\nSource: " + Path.GetFileName(dialog.FileName) +
+                                "\r\nPort: " + selected.ComPort + "\r\nRecords: " + originals.Count +
+                                "\r\nSkipImei: " + skipImei + "\r\nSHA256: " + ComputeFileSha256(rollbackPath) +
+                                "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
+                        }, () => _service.IsCancelled,
+                        line => { if (journalPath != null) File.AppendAllText(journalPath, DateTime.UtcNow.ToString("o") + " " + line + Environment.NewLine); },
+                        (cur, tot) => SetProgressPercent(cur, tot));
+                    }
+                });
+                swWriteQcn.Stop();
+                AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swWriteQcn.Elapsed.Minutes, swWriteQcn.Elapsed.Seconds));
+                AppendLogRaw("#1B8A5A", string.Format("Write QCN: Successful ({0} NV records verified).", restored));
+                AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "WRITE QCN cancelled."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "WRITE QCN: " + ex.Message); }
+            finally
+            {
+                _rightWorkspace.IsEnabled = true;
+                _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
+                _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
+                EndOperation();
+                OpenBackupFolder("QCN rollback folder", backupFolder);
+            }
+        }
+
+        private async Task RepairOriginalImeiSlotsAsync(List<KeyValuePair<int, string>> slots)
+        {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            if (slots == null || slots.Count == 0) { AppendLog("#D32F2F", "Select at least one IMEI slot."); return; }
+            int index = _portCombo.SelectedIndex - _fastbootDevices.Count;
+            var selected = index >= 0 && index < _comPorts.Count ? _comPorts[index] : null;
+            if (!DiagPortProbe.IsCandidate(selected)) { AppendLog("#D32F2F", "Select the target Diagnostics COM port first."); return; }
+            string targetSummary = string.Join(", ", slots.Select(s => SubscriptionLabel(s.Key)));
+            if (MessageBox.Show(this, "Restore the entered original factory IMEI(s) on " + selected.DisplayLabel + "?\n\nTarget slot(s): " + targetSummary + ". No fallback between slots is performed.\nA raw NV backup will be saved before writing. Modem service may be affected. Physical-device validation is pending.",
+                "Repair [Diag]", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            string backupFolder = null;
+            var manifestLines = new List<string>();
+            var swRepair = Stopwatch.StartNew();
+            StartOperationRaw("Repair [Diag] on " + selected.ComPort + " (" + targetSummary + ")");
+            _rightWorkspace.IsEnabled = false;
+            _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
+            _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
+            try
+            {
+                await Task.Run(() => DiagImeiRepair.RepairPortSlots(selected.ComPort, slots, (sub, original) =>
+                {
+                    if (backupFolder == null) backupFolder = CreateBackupFolder(selected.ComPort, "nv550");
+                    string filePath = Path.Combine(backupFolder, "nv550_subscription" + sub + ".original.bin");
                     using (var file = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     { file.Write(original, 0, original.Length); file.Flush(true); }
                     using (var sha = SHA256.Create())
-                        File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"), "Format: raw 128-byte NV 550 (not QCN)\r\nPort: " + selected.ComPort +
-                            "\r\nPNP: " + selected.PnpDeviceId + "\r\nUTC: " + DateTime.UtcNow.ToString("o") +
-                            "\r\nSHA256: " + BitConverter.ToString(sha.ComputeHash(original)).Replace("-", ""));
+                        manifestLines.Add("Sub=" + sub + " File=" + Path.GetFileName(filePath) + " SHA256=" + BitConverter.ToString(sha.ComputeHash(original)).Replace("-", ""));
+                    File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
+                        "Format: raw 128-byte NV 550 (not QCN)\r\nPort: " + selected.ComPort +
+                        "\r\nPNP: " + selected.PnpDeviceId + "\r\nUTC: " + DateTime.UtcNow.ToString("o") +
+                        "\r\n" + string.Join("\r\n", manifestLines));
                     if (!File.ReadAllBytes(filePath).SequenceEqual(original)) throw new IOException("Backup verification failed.");
                 }, () => _service.IsCancelled));
-                AppendLogRaw("#1B8A5A", "Repair [Diag]: NV write acknowledged and read-back matched.");
+                swRepair.Stop();
+                foreach (var s in slots)
+                    AppendLogField("New " + SubscriptionLabel(s.Key), s.Value);
+                AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swRepair.Elapsed.Minutes, swRepair.Elapsed.Seconds));
+                AppendLogRaw("#1B8A5A", "Repair Process: Done");
                 AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
             }
             catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "Repair cancelled before writing."); }
@@ -1838,12 +2229,7 @@ namespace OpenDFT
                 _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
                 _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
                 EndOperation();
-                if (backupFolder != null)
-                {
-                    AppendLogField("NV backup folder", backupFolder);
-                    try { Process.Start(new ProcessStartInfo(backupFolder) { UseShellExecute = true }); }
-                    catch (Exception ex) { AppendLog("#555555", "Could not open backup folder: " + ex.Message); }
-                }
+                OpenBackupFolder("NV backup folder", backupFolder);
             }
         }
 
@@ -1856,7 +2242,11 @@ namespace OpenDFT
                 return;
             }
             var dialog = new OpenFileDialog { Filter = "Android APK (*.apk)|*.apk", Title = "Select your local MiDiag APK", FileName = "midiag.apk" };
+            if (!string.IsNullOrEmpty(_lastApkDir) && Directory.Exists(_lastApkDir))
+                dialog.InitialDirectory = _lastApkDir;
             if (dialog.ShowDialog(this) != true) return;
+            _lastApkDir = Path.GetDirectoryName(dialog.FileName);
+            string detectedComPort = null;
             try
             {
                 using (var file = File.OpenRead(dialog.FileName))
@@ -1877,7 +2267,7 @@ namespace OpenDFT
                     {
                         var result = await Task.Run(() => _service.ExecuteSafeAction(request));
                         if (!DiagPortProbe.InstallConfirmed(result))
-                            throw new IOException("Install not confirmed. " + result.Error + " " + result.Stderr + " " + result.Stdout);
+                            throw new IOException(DiagPortProbe.FormatInstallFailure(result));
                         AppendLogRaw("#1B8A5A", "APK installed. Open the helper on the phone.");
                         AppendLogRaw(ColBluePrimary, "Waiting up to 30 seconds for a Diagnostics port...");
                         var timer = Stopwatch.StartNew();
@@ -1888,8 +2278,9 @@ namespace OpenDFT
                             if (_service.IsCancelled) return;
                             if (ports.Count > 0)
                             {
+                                detectedComPort = ports[0].ComPort;
                                 foreach (var port in ports) AppendLogField("Diagnostics candidate", port.DisplayLabel);
-                                AppendLogRaw(ColBluePrimary, "Select the matching port and click Read Info [Diag] to verify.");
+                                AppendLogRaw(ColBluePrimary, "Diagnostics port ready. Click Read Info [Diag] or Repair [Diag].");
                                 detected = true;
                                 break;
                             }
@@ -1902,6 +2293,11 @@ namespace OpenDFT
             }
             catch (Exception ex) { AppendLog("#D32F2F", "MiDiag: " + ex.Message); }
             await RefreshAllConnectionsAsync(quiet: true);
+            int idx = !string.IsNullOrEmpty(detectedComPort)
+                ? _comPorts.FindIndex(p => string.Equals(p.ComPort, detectedComPort, StringComparison.OrdinalIgnoreCase))
+                : _comPorts.FindIndex(DiagPortProbe.IsCandidate);
+            if (idx >= 0 && (_fastbootDevices.Count + idx) < _portCombo.Items.Count)
+                _portCombo.SelectedIndex = _fastbootDevices.Count + idx;
         }
 
         private async Task RunTempRootAnalysisAsync()
@@ -2115,6 +2511,7 @@ namespace OpenDFT
 
         private async Task ExecuteGuarded(SafeActionRequest req)
         {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             var preview = SafetyGuard.EvaluateActionSafety(req);
             if (!ConfirmDialog.Show(this, preview))
             {
@@ -2123,24 +2520,155 @@ namespace OpenDFT
                 return;
             }
             StartOperationRaw(req.Title + "...");
+            _rightWorkspace.IsEnabled = false;
             try
             {
                 var res = await Task.Run(() => _service.ExecuteSafeAction(req));
-                if (res.Success) AppendLogRaw("#1B8A5A", string.IsNullOrEmpty(res.Stdout) ? req.Title + " -> OK" : res.Stdout);
-                else AppendLogRaw("#D32F2F", !string.IsNullOrEmpty(res.Error) ? res.Error : res.Stderr);
+                if (res.Success)
+                {
+                    string combined = string.Join("\n", new[] { res.Stdout, res.Stderr }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                    AppendLogRaw("#1B8A5A", string.IsNullOrEmpty(combined) ? req.Title + " -> OK" : combined);
+                }
+                else AppendLogRaw("#D32F2F", !string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
             }
             catch (Exception ex) { AppendLogRaw("#D32F2F", "Operation failed: " + ex.Message); }
-            finally { EndOperation(); }
+            finally
+            {
+                _rightWorkspace.IsEnabled = true;
+                EndOperation();
+            }
+            await RefreshAllConnectionsAsync(quiet: true);
         }
 
-        private void OpenDriverDiagnostics()
+        private void OpenDriverDiagnostics(bool openDevMgmt)
         {
             AppendLogRaw(ColBluePrimary, "=== Windows USB / Platform-Tools Audit ===");
             var tools = _service.GetToolsStatus();
             AppendLogField("ADB", tools.AdbFound ? tools.AdbPath : "MISSING");
             AppendLogField("Fastboot", tools.FastbootFound ? tools.FastbootPath : "MISSING");
             foreach (var c in _comPorts) AppendLogField(c.ChipHint, c.Name + " (" + c.PnpDeviceId + ")");
-            try { Process.Start("devmgmt.msc"); } catch { }
+            var pnpItems = DriverService.ListUsbAndProblemDevices();
+            foreach (var item in pnpItems)
+            {
+                if (item.ErrorCode != 0)
+                    AppendLogRaw("#D32F2F", string.Format("Missing/Error Driver (Code {0}): {1} [{2}]", item.ErrorCode, item.Name, item.PnpDeviceId));
+                else
+                    AppendLogField("USB OK", item.Name + " (" + item.PnpDeviceId + ")");
+            }
+            if (pnpItems.Count == 0 && _comPorts.Count == 0)
+                AppendLog("#555555", "No Android/Qualcomm/Xiaomi USB devices or driver errors detected.");
+            if (openDevMgmt)
+            {
+                try { Process.Start("devmgmt.msc"); } catch { }
+            }
+        }
+
+        private async Task InstallDetectedLocalDriversAsync()
+        {
+            var found = DriverService.FindLocalDriverPackages();
+            if (found.Count == 0)
+            {
+                AppendLog("#D32F2F", "No .inf driver files found in 'drivers\\' or Android SDK extras. Use 'Install Driver (.inf / .zip)...' to select your driver archive.");
+                return;
+            }
+            await InstallInfFilesAsync(found);
+        }
+
+        private async Task InstallLocalDriverPackageAsync()
+        {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            var dlg = new OpenFileDialog
+            {
+                Filter = "Windows Driver INF or ZIP (*.inf;*.zip)|*.inf;*.zip",
+                Title = "Select USB Driver (.inf or .zip archive)"
+            };
+            if (!string.IsNullOrEmpty(_lastDriverDir) && Directory.Exists(_lastDriverDir))
+                dlg.InitialDirectory = _lastDriverDir;
+            if (dlg.ShowDialog(this) != true) return;
+            _lastDriverDir = Path.GetDirectoryName(dlg.FileName);
+
+            string tempExtractDir = null;
+            try
+            {
+                List<string> infs;
+                if (string.Equals(Path.GetExtension(dlg.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    tempExtractDir = Path.Combine(Path.GetTempPath(), "OpenDFT_Driver_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    StartOperationRaw("Extracting driver archive: " + Path.GetFileName(dlg.FileName));
+                    infs = await Task.Run(() => DriverService.ExtractDriverZipSafely(dlg.FileName, tempExtractDir));
+                    EndOperation();
+                }
+                else
+                {
+                    infs = new List<string> { dlg.FileName };
+                }
+                await InstallInfFilesAsync(infs);
+            }
+            catch (Exception ex)
+            {
+                EndOperation();
+                AppendLog("#D32F2F", "Driver package failed: " + ex.Message);
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempExtractDir) && Directory.Exists(tempExtractDir))
+                    try { Directory.Delete(tempExtractDir, true); } catch { }
+            }
+        }
+
+        private async Task InstallInfFilesAsync(List<string> infPaths)
+        {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            foreach (var infPath in infPaths)
+            {
+                InfDriverMetadata meta = DriverService.ParseInfMetadata(infPath);
+                string vidNote = meta.HardwareVids == "VID_18D1"
+                    ? "\nNote: This INF targets VID_18D1 (Google ADB/Fastboot). Qualcomm DIAG ports (VID_05C6) require Qualcomm HS-USB Serial drivers."
+                    : "";
+                var preview = new CommandPreview
+                {
+                    ActionId = "windows_install_driver",
+                    Title = "Install Windows USB Driver (" + Path.GetFileName(infPath) + ")",
+                    Executable = "pnputil.exe",
+                    DisplayCommand = "pnputil.exe /add-driver \"" + infPath + "\" /install",
+                    Risk = ActionRiskLevel.Medium,
+                    Warning = string.Format("Provider: {0}\nClass: {1}\nDriverVer: {2}\nHardware VIDs: {3}\nCatalog (.cat): {4}\nWindows UAC administrator approval is required.{5}",
+                        meta.Provider, meta.ClassName, meta.DriverVer, meta.HardwareVids, meta.HasCatalog ? "Present" : "Missing", vidNote)
+                };
+                if (!ConfirmDialog.Show(this, preview))
+                {
+                    AppendLog("#555555", "Cancelled driver install: " + Path.GetFileName(infPath));
+                    continue;
+                }
+
+                StartOperationRaw("Installing driver: " + Path.GetFileName(infPath));
+                _rightWorkspace.IsEnabled = false;
+                try
+                {
+                    int exitCode = await Task.Run(() => DriverService.InstallDriverInfElevated(infPath));
+                    if (exitCode == 0)
+                        AppendLogRaw("#1B8A5A", "Driver added to store and installed successfully (exit 0).");
+                    else if (exitCode == 3010)
+                        AppendLogRaw("#1B8A5A", "Driver installed; Windows reboot recommended (exit 3010).");
+                    else if (exitCode == 259)
+                        AppendLogRaw("#1B8A5A", "Driver added to Windows Driver Store (exit 259: no plugged hardware needed immediate update).");
+                    else if (exitCode == 1223)
+                        AppendLogRaw("#D32F2F", "Driver install cancelled at UAC prompt (exit 1223).");
+                    else
+                        AppendLogRaw("#D32F2F", "pnputil.exe exited with code " + exitCode + ".");
+                }
+                catch (Exception ex)
+                {
+                    AppendLogRaw("#D32F2F", "Driver install error: " + ex.Message);
+                }
+                finally
+                {
+                    _rightWorkspace.IsEnabled = true;
+                    EndOperation();
+                }
+            }
+            await RefreshAllConnectionsAsync(quiet: true);
+            OpenDriverDiagnostics(openDevMgmt: false);
         }
 
         private void ShowChangelog()
