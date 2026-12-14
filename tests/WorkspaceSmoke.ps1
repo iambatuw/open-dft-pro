@@ -68,6 +68,10 @@ try {
     Test-OfflineButton $actions[0] 'READ QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[2] 'WRITE QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[3] 'Compare with phone' 'Diagnostics COM port'
+    $twrp = $view.Children[0].Children[1].Children[1].Content.Children
+    if ($twrp[0].IsEnabled -or $twrp[1].IsEnabled) { throw 'Unverified EFS reset enabled' }
+    Test-OfflineButton $twrp[3] 'Backup EFS' 'TWRP recovery'
+    Test-OfflineButton $twrp[5] 'Restore EFS' 'TWRP recovery'
     $progress = $type.GetField('_progressText',$flags).GetValue($window)
     foreach ($failed in $true,$false) {
         $type.GetMethod('StartOperationRaw',$flags).Invoke($window,@('Test',$false))
@@ -108,7 +112,20 @@ try {
     if ($options[1].IsChecked) { throw 'Overlapping QCN filters' }
     $options[1].IsChecked = $true
     if ($options[2].IsChecked) { throw 'Overlapping QCN filters' }
-    Write-Output "Passed $count WPF layout checks, 5 offline button checks, progress, target selection, EDL/MTK ports, Mi Assistant and QCN filters."
+    $apk = $type.GetMethod('BuildNestedApkManagerView',$flags).Invoke($window,@())
+    $list = $apk.Children[1]
+    $buttons = $apk.Children[2].Children
+    $null = $list.Items.Add('org.example.first')
+    $null = $list.Items.Add('org.example.second')
+    $list.SelectAll()
+    if ($buttons[2].Content -ne 'Backup Mass App (2)' -or !$buttons[2].IsEnabled -or $buttons[0].IsEnabled -or $buttons[1].IsEnabled -or $buttons[3].IsEnabled) {
+        throw 'Unsafe multiple APK selection'
+    }
+    $list.UnselectAll()
+    if ($buttons[2].IsEnabled) { throw 'Backup enabled with empty selection' }
+    $list.SelectedIndex = 0
+    if ($buttons[2].Content -ne 'Backup APK' -or !$buttons[3].IsEnabled) { throw 'Single APK selection failed' }
+    Write-Output "Passed $count WPF layout checks, 7 offline button checks, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS controls and APK multi-select."
 } finally {
     $window.Close()
 }

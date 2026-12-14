@@ -305,6 +305,7 @@ namespace OpenDFT.Tests
             TestUpdaterControl();
             TestDriverService();
             QcnFileTests.Run(Assert);
+            TwrpEfsTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
@@ -318,6 +319,17 @@ namespace OpenDFT.Tests
             {
                 string srcDir = Path.Combine(dir, "src");
                 Directory.CreateDirectory(srcDir);
+                string testApk = Path.Combine(dir, "split.apk");
+                File.WriteAllText(testApk, "incomplete");
+                Assert(!DeviceService.HasApkManifest(testApk), "APK backup rejects broken archive");
+                File.Delete(testApk);
+                using (var archive = ZipFile.Open(testApk, ZipArchiveMode.Create))
+                    archive.CreateEntry("classes.dex");
+                Assert(!DeviceService.HasApkManifest(testApk), "APK backup rejects missing manifest");
+                using (var archive = ZipFile.Open(testApk, ZipArchiveMode.Update))
+                using (var manifest = archive.CreateEntry("AndroidManifest.xml").Open())
+                    manifest.WriteByte(1);
+                Assert(DeviceService.HasApkManifest(testApk), "APK backup checks for nonempty manifest");
                 string infPath = Path.Combine(srcDir, "android_winusb.inf");
                 File.WriteAllText(infPath,
                     "[Version]\r\nClass=AndroidUsbDeviceClass\r\nProvider=%ProviderName%\r\nDriverVer=08/28/2014,11.0.0000.0000\r\n" +

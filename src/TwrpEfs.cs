@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace OpenDFT
+{
+    // Only TWRP's own host backup/restore protocol. Never infer a block path from a model.
+    internal sealed class TwrpEfs
+    {
+        internal sealed class Profile
+        {
+            internal string Target;
+            internal string Binding;
+            internal string[] Members;
+        }
+
+        readonly Func<string[], int, ActionResult> run;
+        readonly Func<bool> cancelled;
+        readonly string serial;
+
+        internal TwrpEfs(string serial, Func<string[], int, ActionResult> run, Func<bool> cancelled)
+        {
+            this.serial = SafetyGuard.SanitizeSerial(serial);
+            this.run = run;
+            this.cancelled = cancelled;
+        }
+
+        string Run(int timeout, params string[] args)
+        {
+            if (cancelled()) throw new OperationCanceledException();
+            var result = run(new[] { "-s", serial }.Concat(args).ToArray(), timeout);
+            if (cancelled()) throw new OperationCanceledException();
+            if (!result.Success || result.ExitCode != 0)
+                throw new IOException("ADB " + args[0] + " failed. " + (result.Error ?? result.Stderr));
+            return (result.Stdout ?? "").Trim();
+        }
+
+        internal Profile Probe()
+        {
+            if (Run(5000, "shell", "id -u") != "0")
+                throw new IOException("EFS requires a root ADB session in TWRP recovery.");
+            string version = Run(5000, "shell", "getprop ro.twrp.version");
+            if (string.IsNullOrWhiteSpace(version)) throw new IOException("TWRP recovery was not detected.");
+            string hardware = Run(5000, "shell", "getprop ro.boot.serialno");
+            string product = Run(5000, "shell", "getprop ro.product.device");
+            if (!Regex.IsMatch(hardware, @"^[A-Za-z0-9_.-]{4,80}$") ||
+                Regex.IsMatch(hardware, @"^(unknown|0+|0123456789abcdef)$", RegexOptions.IgnoreCase) ||
+                !Regex.IsMatch(product, @"^[A-Za-z0-9_.-]+$"))
+                throw new IOException("The device identity cannot be verified.");
+            string table = Run(5000, "shell", "if [ -s /etc/twrp.fstab ]; then cat /etc/twrp.fstab; else cat /etc/recovery.fstab; fi");
+            return ParseProfile(table, serial + "\n" + hardware + "\n" + product);
+        }
+
+        internal static Profile ParseProfile(string table, string device)
+        {
+            var lines = table.Split('\n').Select(line => line.Split('#')[0].Trim()).Where(line => line.Length > 0).ToList();
+            var roots = lines.Where(line => Regex.IsMatch(line, @"^/efs1?\s") && !line.Contains("subpartitionof=")).ToList();
+            if (roots.Count != 1) throw new InvalidDataException("No unique EFS backup group in this recovery.");
+            string target = Regex.Split(roots[0], @"\s+")[0];
+            var group = lines.Where(line => line == roots[0] ||
+                Regex.IsMatch(line, @"\bsubpartitionof=" + target + @"(?:;|\s|$)")).ToList();
+            var names = new HashSet<string>();
+            var partitions = new Dictionary<string, string> {
+                { "/efs", "efs" }, { "/efs1", "modemst1" }, { "/efs2", "modemst2" },
+                { "/efsc", "fsc" }, { "/efsg", "fsg" }
+            };
+            foreach (string line in group)
+            {
+                var fields = Regex.Split(line, @"\s+");
+                string partition;
+                if (fields.Length < 4 || fields[1] != "emmc" ||
+                    !partitions.TryGetValue(fields[0], out partition) ||
+                    !Regex.IsMatch(fields[2], @"^/dev/block/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*by-name/" + partition + "$") ||
+                    lines.Count(l => Regex.Split(l, @"\s+")[0] == fields[0]) != 1 ||
+                    !Regex.IsMatch(line, @"\bbackup=1(?:;|\s|$)") || !names.Add(fields[0].Substring(1)))
+                    throw new InvalidDataException("Unsupported EFS layout. Only explicit TWRP EFS image groups are accepted.");
+            }
+            if ((target == "/efs1" && !names.Contains("efs2")) ||
+                (target == "/efs" && names.Count != 1))
+                throw new InvalidDataException("Incomplete or ambiguous EFS group.");
+            return new Profile { Target = target.Substring(1), Members = names.OrderBy(n => n).ToArray(),
+                Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + string.Join("\n", group))) };
+        }
+
+        static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", ""); }
+        static string Digest(byte[] bytes) { using (var h = SHA256.Create()) return Hex(h.ComputeHash(bytes)); }
+
+        internal static uint Crc(byte[] bytes)
+        {
+            uint crc = 0xffffffff;
+            foreach (byte b in bytes)
+            {
+                crc ^= b;
+                for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0u : 0xedb88320u);
+            }
+            return ~crc;
+        }
+
+        static string Field(byte[] block, int offset, int length)
+        {
+            int end = Array.IndexOf(block, (byte)0, offset, length);
+            if (end < 0) throw new InvalidDataException("Unterminated TWRP field.");
+            return Encoding.ASCII.GetString(block, offset, end - offset);
+        }
+
+        // TWRP v3 framing: adbbu/twadbstream.h and adbbu/twrpback.cpp in TeamWin recovery.
+        static byte[] Header(BinaryReader input, string type, int crcOffset, long imageSize = 0)
+        {
+            var h = input.ReadBytes(512);
+            if (h.Length != 512 || Field(h, 0, 8) != "TWRP" || Field(h, 8, 16) != type)
+                throw new InvalidDataException("Invalid or incomplete TWRP stream (" + type + ").");
+            if (type == "md5trailer")
+            {
+                uint ident = BitConverter.ToUInt32(h, 28);
+                Array.Clear(h, 28, 4);
+                if (ident != Crc(h.Concat(BitConverter.GetBytes(imageSize)).ToArray()))
+                    throw new InvalidDataException("Invalid TWRP image trailer.");
+            }
+            uint crc = BitConverter.ToUInt32(h, crcOffset);
+            Array.Clear(h, crcOffset, 4);
+            if (crc != Crc(h)) throw new InvalidDataException("TWRP header checksum failed.");
+            return h;
+        }
+
+        internal static string Inspect(Stream file, Profile profile)
+        {
+            file.Position = 0;
+            var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            using (var input = new BinaryReader(file, Encoding.ASCII, true))
+            {
+                byte[] header = Header(input, "twstreamheader", 40);
+                if (BitConverter.ToInt64(header, 32) != 3 || BitConverter.ToInt64(header, 24) != profile.Members.Length)
+                    throw new InvalidDataException("Wrong TWRP version or EFS image count.");
+                foreach (string unused in profile.Members)
+                {
+                    byte[] entry = Header(input, "twimage", 40);
+                    long size = BitConverter.ToInt64(entry, 24);
+                    string name = Path.GetFileName(Field(entry, 44, 468));
+                    string member = name.Split('.')[0];
+                    // Write_TWIMG leaves the compression field at offset 32 unspecified.
+                    if (size <= 0 || size > 512L * 1024 * 1024 ||
+                        !profile.Members.Contains(member) || hashes.ContainsKey(member) || name != member + ".emmc.win")
+                        throw new InvalidDataException("Unexpected or duplicate EFS image.");
+                    using (var md5 = MD5.Create())
+                    using (var sha = SHA256.Create())
+                    {
+                        // The transport digest includes padding, the image digest does not.
+                        long left = size;
+                        while (left > 0)
+                        {
+                            Header(input, "twdatablock", 24);
+                            const int chunk = 1024 * 1024 - 512;
+                            byte[] data = input.ReadBytes(chunk);
+                            if (data.Length != chunk) throw new EndOfStreamException("Truncated EFS image.");
+                            int used = (int)Math.Min(left, chunk);
+                            for (int i = used; i < data.Length; i++)
+                                if (data[i] != 0) throw new InvalidDataException("Invalid image padding.");
+                            sha.TransformBlock(data, 0, used, null, 0);
+                            md5.TransformBlock(data, 0, data.Length, null, 0);
+                            left -= used;
+                        }
+                        sha.TransformFinalBlock(new byte[0], 0, 0);
+                        md5.TransformFinalBlock(new byte[0], 0, 0);
+                        var trailer = Header(input, "md5trailer", 24, size);
+                        if (!string.Equals(Field(trailer, 32, 40), Hex(md5.Hash), StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("EFS data checksum failed.");
+                        hashes.Add(member, size + "/" + Hex(sha.Hash));
+                    }
+                }
+                Header(input, "twendadb", 24);
+                if (file.Position != file.Length) throw new InvalidDataException("Unexpected data after TWRP archive.");
+            }
+            return string.Join("\n", hashes.Select(pair => pair.Key + "=" + pair.Value));
+        }
+
+        static byte[] Receipt(Stream file, Profile profile)
+        {
+            file.Position = 0;
+            using (var h = SHA256.Create())
+                return Encoding.UTF8.GetBytes("OpenDFT-EFS-v1\n" + profile.Binding + "\n" + Hex(h.ComputeHash(file)));
+        }
+
+        internal string Backup(Profile profile, string path)
+        {
+            if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed.");
+            string partial = path + ".partial";
+            if (File.Exists(path) || File.Exists(partial) || File.Exists(path + ".binding"))
+                throw new IOException("Backup destination is already in use.");
+            try
+            {
+                Run(300000, "backup", "-f", partial, "--twrp", profile.Target);
+                string images;
+                using (var file = File.OpenRead(partial))
+                {
+                    images = Inspect(file, profile);
+                    var receipt = ProtectedData.Protect(Receipt(file, profile), null, DataProtectionScope.CurrentUser);
+                    using (var bind = new FileStream(path + ".binding", FileMode.CreateNew, FileAccess.Write))
+                    {
+                        bind.Write(receipt, 0, receipt.Length);
+                        bind.Flush(true);
+                    }
+                }
+                File.Move(partial, path);
+                return images;
+            }
+            finally { if (File.Exists(partial)) File.Delete(partial); }
+        }
+
+        internal bool Restore(Profile profile, string source, string folder, Action<string> status)
+        {
+            if (!source.EndsWith(".ab", StringComparison.OrdinalIgnoreCase) || !File.Exists(source + ".binding") ||
+                new FileInfo(source + ".binding").Length > 16384)
+                throw new InvalidDataException("Select an OpenDFT EFS backup with its original .binding file.");
+            using (var file = File.OpenRead(source))
+            {
+                var proof = ProtectedData.Unprotect(File.ReadAllBytes(source + ".binding"), null, DataProtectionScope.CurrentUser);
+                if (!proof.SequenceEqual(Receipt(file, profile)))
+                    throw new InvalidDataException("Backup, device or EFS layout mismatch.");
+                string expected = Inspect(file, profile);
+                status("Backing up current EFS before restore...");
+                string current = Backup(profile, Path.Combine(folder, "before.ab"));
+                if (current == expected) return false;
+                if (!current.Split('\n').Select(x => x.Split('/')[0]).SequenceEqual(expected.Split('\n').Select(x => x.Split('/')[0])))
+                    throw new InvalidDataException("Current EFS image sizes differ from the backup.");
+                if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed.");
+                status("Restoring EFS through TWRP...");
+                if (cancelled()) throw new OperationCanceledException();
+                try
+                {
+                    Run(300000, "restore", source);
+                    status("Checking EFS against a fresh recovery backup...");
+                    if (Backup(profile, Path.Combine(folder, "after.ab")) != expected)
+                        throw new IOException("EFS read-back mismatch.");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException("Restore could not be verified. The device may have changed. Keep before.ab and its binding. " + ex.Message, ex);
+                }
+            }
+        }
+    }
+}

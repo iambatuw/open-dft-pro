@@ -80,7 +80,7 @@ namespace OpenDFT
                 ResizeMode = ResizeMode.NoResize,
                 Background = Brush("#FFFFFF"),
                 Foreground = Brush("#222222"),
-                FontFamily = new FontFamily("Segoe UI")
+                FontFamily = new FontFamily("Tahoma")
             };
             TextOptions.SetTextFormattingMode(win, TextFormattingMode.Display);
 

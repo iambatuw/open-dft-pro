@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Management;
 using System.Text;
@@ -73,6 +74,11 @@ namespace OpenDFT
                 if (File.Exists(c)) return c;
             }
             return null;
+        }
+
+        internal TwrpEfs RecoveryEfs(string serial)
+        {
+            return new TwrpEfs(serial, (args, timeout) => RunProcess(_adbPath, args, timeout), () => IsCancelled);
         }
 
         private static string QuoteArg(string arg)
@@ -475,6 +481,20 @@ namespace OpenDFT
             return list;
         }
 
+        internal static bool HasApkManifest(string path)
+        {
+            try
+            {
+                using (var archive = ZipFile.OpenRead(path))
+                {
+                    var manifest = archive.GetEntry("AndroidManifest.xml");
+                    return manifest != null && manifest.Length > 0;
+                }
+            }
+            catch (InvalidDataException) { return false; }
+            catch (IOException) { return false; }
+        }
+
         public ActionResult BackupPackageApk(string serial, string packageName, string outputFolder)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
@@ -487,22 +507,33 @@ namespace OpenDFT
 
             var remotePaths = pathRes.Stdout
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(l => l.Trim().Replace("package:", ""))
+                .Where(l => l.StartsWith("package:/", StringComparison.Ordinal))
+                .Select(l => l.Trim().Substring("package:".Length))
                 .Where(l => l.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (remotePaths.Count == 0)
                 return new ActionResult { Success = false, Error = "APK dosyası bulunamadı." };
 
-            Directory.CreateDirectory(outputFolder);
+            string packageFolder = Directory.CreateDirectory(Path.Combine(outputFolder, pkg)).FullName;
             var saved = new List<string>();
             int idx = 0;
             foreach (var rp in remotePaths)
             {
                 string fileName = remotePaths.Count == 1 ? pkg + ".apk" : pkg + "_split_" + idx + ".apk";
-                string dst = Path.Combine(outputFolder, fileName);
-                var pullRes = RunProcess(_adbPath, new[] { "-s", s, "pull", rp, dst }, 30000);
-                if (!pullRes.Success) return pullRes;
+                string dst = Path.Combine(packageFolder, fileName);
+                string partial = dst + ".partial";
+                if (File.Exists(dst) || File.Exists(partial))
+                    return new ActionResult { Success = false, Error = "APK backup already exists." };
+                try
+                {
+                    var pullRes = RunProcess(_adbPath, new[] { "-s", s, "pull", rp, partial }, 300000);
+                    if (!pullRes.Success) return pullRes;
+                    if (!HasApkManifest(partial))
+                        return new ActionResult { Success = false, Error = "Missing or invalid APK archive: " + fileName };
+                    File.Move(partial, dst);
+                }
+                finally { if (File.Exists(partial)) File.Delete(partial); }
                 saved.Add(dst);
                 idx++;
             }

@@ -70,18 +70,19 @@ namespace OpenDFT
         private ListView _fwInspectListView;
         private ListBox _odinTarList;
         private List<PackageInfo> _cachedPackages = new List<PackageInfo>();
+        private string _packageDevice;
         private string _lastApkDir;
         private string _lastDriverDir;
         private readonly Dictionary<string, RadioButton> _radioOps = new Dictionary<string, RadioButton>();
 
         // DFT Pro Colors
-        private const string ColTopBar = "#626B70";
-        private const string ColTabInactive = "#616B70";
+        private const string ColTopBar = "#626A6F";
+        private const string ColTabInactive = "#626A6F";
         private const string ColTabBorder = "#CCCCCC";
         private const string ColBluePrimary = "#1575B8";
         private const string ColBorderDark = "#B5B5B5";
 
-        private static readonly Style StyleBlue = ConfirmDialog.CreateButtonStyle("#116CAF", "#0A639F", "#084878", "#1776B5", "#FFFFFF", 2, "#127CBE");
+        private static readonly Style StyleBlue = ConfirmDialog.CreateButtonStyle("#1C7BB9", "#1A90DB", "#176FAE", "#4089B9", "#FFFFFF", 2, "#1A90DB");
         private static readonly Style StyleSlate = ConfirmDialog.CreateButtonStyle("#596267", "#49565B", "#404A4F", "#5C666B", "#FFFFFF", 2, "#687379");
         private static readonly Style StyleTopUtil = ConfirmDialog.CreateButtonStyle(ColTopBar, "#485358", "#354147", ColTopBar, "#FFFFFF", 0);
         private static readonly Style StyleGray = ConfirmDialog.CreateButtonStyle("#F2F2F2", "#E2E2E2", "#D4D4D4", "#CCCCCC", "#333333", 2);
@@ -90,17 +91,18 @@ namespace OpenDFT
         public MainWindow()
         {
             Title = "OpenDFT v4.0";
-            Width = 1180;
+            Width = 1230;
             Height = 700;
             MinWidth = 780;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = B("#FFFFFF");
             Foreground = B("#222222");
-            FontFamily = new FontFamily("Segoe UI");
+            FontFamily = new FontFamily("Tahoma");
+            FontSize = 12;
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
-            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
             _autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
             _autoTimer.Tick += async (s, e) =>
@@ -134,10 +136,10 @@ namespace OpenDFT
             Grid.SetRow(topBar, 0);
             root.Children.Add(topBar);
 
-            var body = new Grid { Margin = new Thickness(4) };
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.38, GridUnitType.Star), MinWidth = 310 });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.62, GridUnitType.Star) });
+            var body = new Grid { Margin = new Thickness(6, 2, 4, 4) };
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.40, GridUnitType.Star), MinWidth = 310 });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.60, GridUnitType.Star) });
 
             var leftPanel = BuildLeftPanel();
             Grid.SetColumn(leftPanel, 0);
@@ -176,19 +178,27 @@ namespace OpenDFT
             });
             drvBtn.Click += (s, e) => { drvMenu.PlacementTarget = drvBtn; drvMenu.IsOpen = true; };
             leftStack.Children.Add(drvBtn);
-            leftStack.Children.Add(CreateTopUtilButton("Backups", ShowBackups));
-            leftStack.Children.Add(CreateTopUtilButton("Save Log", SaveLogToFile));
             leftStack.Children.Add(CreateTopUtilButton("Changelog", () => ShowChangelog()));
-            leftStack.Children.Add(CreateTopUtilButton("DIAG Codes", () => ShowDialDiagReference()));
-            leftStack.Children.Add(CreateTopUtilButton("Apk Manager", () =>
+            Action<string> showTool = name =>
             {
+                if (_isBusy) return;
                 _activeBrand = BrandTab.Xiaomi;
                 _activeSubTab = "Xiaomi Special";
-                _activeNestedTab = "Apk Manager";
+                _activeNestedTab = name;
                 UpdateBrandTabStyles();
                 RebuildSubTabs();
                 RenderRightWorkspace();
-            }));
+            };
+            leftStack.Children.Add(CreateTopUtilButton("Apk Manager", () => showTool("Apk Manager")));
+            var settings = new ContextMenu();
+            AddMenuItem(settings, "Partition / Slot", () => showTool("Partition / Slot"));
+            AddMenuItem(settings, "Open Backups", ShowBackups);
+            AddMenuItem(settings, "Save Log", SaveLogToFile);
+            AddMenuItem(settings, "DIAG Codes", ShowDialDiagReference);
+            var settingsButton = CreateTopUtilButton("Settings", () => settings.IsOpen = true);
+            settings.PlacementTarget = settingsButton;
+            settings.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            leftStack.Children.Add(settingsButton);
             Grid.SetColumn(leftStack, 0);
             grid.Children.Add(leftStack);
 
@@ -227,8 +237,8 @@ namespace OpenDFT
                 Content = text,
                 Style = StyleTopUtil,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 4, 8, 4),
-                FontSize = 11.5
+                Padding = new Thickness(10, 4, 10, 4),
+                FontSize = 12.5
             };
             btn.Click += (s, e) => onClick();
             return btn;
@@ -243,11 +253,11 @@ namespace OpenDFT
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var row0 = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
             row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            row0.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
 
-            _scanAdbBtn = new Button { Content = "Scan ADB", Height = 28, Style = StyleSlate, FontSize = 11.5 };
+            _scanAdbBtn = new Button { Content = "Scan ADB", Height = 29, Style = StyleSlate, FontSize = 12.75 };
             _scanAdbBtn.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
             Grid.SetColumn(_scanAdbBtn, 0);
             row0.Children.Add(_scanAdbBtn);
@@ -268,11 +278,20 @@ namespace OpenDFT
             grid.Children.Add(row0);
 
             var row1 = new Grid { Margin = new Thickness(0, 0, 0, 5) };
-            row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
             row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
+            grid.SizeChanged += (s,e) =>
+            {
+                if (!e.WidthChanged) return;
+                foreach (var row in new[] { row0, row1 })
+                {
+                    row.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 400 ? 83 : 100);
+                    row.ColumnDefinitions[2].Width = new GridLength(e.NewSize.Width < 400 ? 68 : 100);
+                }
+            };
 
-            _scanPortBtn = new Button { Content = "Scan PORT", Height = 28, Style = StyleSlate, FontSize = 11.5 };
+            _scanPortBtn = new Button { Content = "Scan PORT", Height = 29, Style = StyleSlate, FontSize = 12.75 };
             _scanPortBtn.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
             Grid.SetColumn(_scanPortBtn, 0);
             row1.Children.Add(_scanPortBtn);
@@ -288,18 +307,18 @@ namespace OpenDFT
             Grid.SetRow(row1, 1);
             grid.Children.Add(row1);
 
-            var logBorder = new Border { Background = B("#F7F7F7"), BorderBrush = B("#BFBFBF"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 4) };
+            var logBorder = new Border { Background = B("#FDFDFD"), BorderBrush = B("#788187"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 2) };
             _logBox = new RichTextBox
             {
                 IsReadOnly = true,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Foreground = B("#222222"),
-                FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 11.5,
+                FontFamily = new FontFamily("Tahoma"),
+                FontSize = 13,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(8, 6, 8, 6)
+                Padding = new Thickness(4, 4, 4, 4)
             };
             _logBox.SizeChanged += (s, e) =>
             {
@@ -315,8 +334,8 @@ namespace OpenDFT
             Grid.SetRow(logBorder, 2);
             grid.Children.Add(logBorder);
 
-            var progGrid = new Grid { Height = 15 };
-            _progressBar = new ProgressBar { Height = 15, Minimum = 0, Maximum = 100, Value = 0, Background = B("#E6E6E6"), Foreground = B("#1E88E5"), BorderBrush = B("#C0C0C0"), BorderThickness = new Thickness(1) };
+            var progGrid = new Grid { Height = 13 };
+            _progressBar = new ProgressBar { Height = 13, Minimum = 0, Maximum = 100, Value = 0, Background = B("#E6E6E6"), Foreground = new LinearGradientBrush(C("#54ADFA"), C("#05EAF5"), 0), BorderThickness = new Thickness(0) };
             _progressText = new TextBlock { Text = "0%", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = B("#111111"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             progGrid.Children.Add(_progressBar);
             progGrid.Children.Add(_progressText);
@@ -368,8 +387,8 @@ namespace OpenDFT
             level1Wrap.SizeChanged += (s, e) =>
             {
                 if (!e.WidthChanged) return;
-                int pad = e.NewSize.Width < 638 ? 5 : 8;
-                foreach (Border tab in level1Wrap.Children) tab.Padding = new Thickness(pad, 6, pad, 6);
+                int pad = e.NewSize.Width < 650 ? 4 : e.NewSize.Width < 716 ? 7 : 10;
+                foreach (Border tab in level1Wrap.Children) tab.Padding = new Thickness(pad, 10, pad, 10);
             };
             grid.Children.Add(level1Wrap);
 
@@ -440,9 +459,9 @@ namespace OpenDFT
         {
             var tab = new Border
             {
-                Padding = new Thickness(padding, 6, padding, 6), Margin = new Thickness(0, 0, 1, 1),
+                Padding = new Thickness(padding, 10, padding, 10), Margin = new Thickness(0, 0, 1, 1),
                 BorderThickness = new Thickness(1, 1, 1, 2), Cursor = Cursors.Hand, Focusable = true,
-                Child = new TextBlock { Text = label, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center }
+                Child = new TextBlock { Text = label, FontSize = 12.25, VerticalAlignment = VerticalAlignment.Center }
             };
             System.Windows.Automation.AutomationProperties.SetName(tab, label);
             tab.MouseLeftButtonDown += (s, e) => { tab.Focus(); select(); e.Handled = true; };
@@ -539,7 +558,7 @@ namespace OpenDFT
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            var topSplit = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            var topSplit = new Grid { Margin = new Thickness(0, 10, 0, 3) };
             topSplit.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             topSplit.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(264) });
@@ -547,18 +566,17 @@ namespace OpenDFT
             topSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var leftCard = new Border { BorderBrush = B("#D0D0D0"), BorderThickness = new Thickness(1), Background = Brushes.White, Padding = new Thickness(6) };
-            var leftStack = new StackPanel();
             var imeiPanel = new StackPanel();
             var originalCheck = new CheckBox
             {
                 Content = new TextBlock { Text = "I confirm the original factory IMEI", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = B("#964308") },
-                Margin = new Thickness(0, 2, 0, 7),
+                Margin = new Thickness(0, 2, 0, 15),
                 ToolTip = "Only restore this device's own original factory IMEI. Pre-write NV 550 backup is saved automatically."
             };
             imeiPanel.Children.Add(originalCheck);
 
-            var qcomModeCombo = new ComboBox { Height = 25, Margin = new Thickness(0, 0, 0, 7), FontSize = 11 };
-            qcomModeCombo.Items.Add("QCOM (index 1 / index 2)");
+            var qcomModeCombo = new ComboBox { Height = 25, Margin = new Thickness(0, 0, 0, 7), FontSize = 12 };
+            qcomModeCombo.Items.Add("QCOM");
             qcomModeCombo.Items.Add("QCOM (Legacy NV 550)");
             qcomModeCombo.SelectedIndex = 0;
             imeiPanel.Children.Add(qcomModeCombo);
@@ -587,7 +605,7 @@ namespace OpenDFT
             var repairContent = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             repairContent.Children.Add(wrenchIcon);
             repairContent.Children.Add(new TextBlock { Text = "Repair [Diag]", VerticalAlignment = VerticalAlignment.Center });
-            var repairButton = new Button { Content = repairContent, Height = 29, Style = StyleBlue, FontSize = 11, Padding = new Thickness(6, 1, 6, 1), IsEnabled = false };
+            var repairButton = new Button { Content = repairContent, Height = 27, Style = StyleBlue, FontSize = 12.25, Padding = new Thickness(6, 1, 6, 1), IsEnabled = false };
 
             Func<string, bool> isValid15Digits = OutputParsers.IsValidImei;
 
@@ -682,19 +700,21 @@ namespace OpenDFT
             };
             var portLabel = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 0, 6), Foreground = B("#414C54"),
                 TextTrimming = TextTrimming.CharacterEllipsis };
-            portLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") { Source = _portCombo, StringFormat = "Port: {0}" });
+            portLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("SelectedItem") { Source = _portCombo, TargetNullValue = "No port selected", StringFormat = "Port: {0}" });
             portLabel.SetBinding(ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = _portCombo });
             imeiPanel.Children.Add(portLabel);
-            imeiPanel.Children.Add(repairButton);
-            leftStack.Children.Add(imeiPanel);
-
-            leftCard.Child = leftStack;
+            var cardContent = new DockPanel();
+            DockPanel.SetDock(repairButton, Dock.Bottom);
+            cardContent.Children.Add(repairButton);
+            cardContent.Children.Add(imeiPanel);
+            leftCard.Child = cardContent;
             Grid.SetColumn(leftCard, 0);
             topSplit.Children.Add(leftCard);
 
             var rightToolsStack = new StackPanel();
 
             var gbTools = CreateDftGroupBox("Tools");
+            gbTools.Margin = new Thickness(0, 4, 0, 0);
             var g1 = CreateTwoColumnBlueGrid();
             AddGridBtn(g1, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync(), "\uE946");
             AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(requireDiag: true), "\uE946");
@@ -728,15 +748,21 @@ namespace OpenDFT
             gbTools.Content = g1;
             rightToolsStack.Children.Add(gbTools);
 
-            var gbTwrp = CreateDftGroupBox("Root & Backup");
-            gbTwrp.Margin = new Thickness(0, 3, 0, 0);
+            var gbTwrp = CreateDftGroupBox("TWRP Mode");
+            gbTwrp.Margin = new Thickness(0, 16, 0, 0);
             var g2 = CreateTwoColumnBlueGrid();
-            AddGridBtn(g2, 0, 0, "GKI & Boot Check", async () => await RunTempRootAnalysisAsync(), "\uE946");
+            var wipe = AddGridBtn(g2, 0, 0, "Wipe EFS", null, "\uE74D");
+            var wipeAdb = AddGridBtn(g2, 1, 0, "Wipe EFS(adb) New", null, "\uE74D");
+            foreach (var unsupported in new[] { wipe, wipeAdb })
+            {
+                unsupported.IsEnabled = false;
+                unsupported.ToolTip = "Unavailable. OpenDFT has no verified EFS reset method for this device.";
+                ToolTipService.SetShowOnDisabled(unsupported, true);
+            }
             AddGridBtn(g2, 0, 1, "Make Root", () => { _activeSubTab = "Make Root"; RebuildSubTabs(); RenderRightWorkspace(); }, "\uE90F");
-            AddGridBtn(g2, 1, 0, "Temp Boot (RAM)", async () => await BrowseAndTempBootImgAsync(), "\uE768");
-            AddGridBtn(g2, 1, 1, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E");
-            AddGridBtn(g2, 2, 0, "Export EFS from QCN", async () => await InspectBackupAsync(true), "\uE896");
-            AddGridBtn(g2, 2, 1, "Read Info [Fastboot]", async () => await ReadFullFastbootAsync(), "\uE946");
+            AddGridBtn(g2, 1, 1, "Backup EFS", async () => await RecoveryEfsAsync(false), "\uE74E");
+            AddGridBtn(g2, 2, 0, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E");
+            AddGridBtn(g2, 2, 1, "Restore EFS", async () => await RecoveryEfsAsync(true), "\uE896");
             gbTwrp.Content = g2;
             rightToolsStack.Children.Add(gbTwrp);
 
@@ -744,8 +770,8 @@ namespace OpenDFT
             topSplit.Children.Add(rightToolsStack);
             topSplit.SizeChanged += (s, e) =>
             {
-                bool stacked = e.NewSize.Width < 568;
-                topSplit.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 612 ? 236 : 264);
+                bool stacked = e.NewSize.Width < 562;
+                topSplit.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 612 ? 236 : e.NewSize.Width < 660 ? 264 : 280);
                 Grid.SetColumnSpan(leftCard, stacked ? 3 : 1);
                 Grid.SetRow(rightToolsStack, stacked ? 1 : 0);
                 Grid.SetColumn(rightToolsStack, stacked ? 0 : 2);
@@ -761,11 +787,13 @@ namespace OpenDFT
 
             var nestedWrap = new WrapPanel { Orientation = Orientation.Horizontal, Background = Brushes.White };
             var nestedHost = new Border { BorderBrush = B(ColTabBorder), BorderThickness = new Thickness(1), Padding = new Thickness(8), Background = Brushes.White };
-            foreach (var nt in new[] { "Security Tools", "QCN Tool", "Mi Asistan", "Partition / Slot", "Apk Manager" })
+            var tabNames = new List<string> { "Security Tools", "QCN Tool", "Mi Asistan" };
+            if (!tabNames.Contains(_activeNestedTab)) tabNames.Add(_activeNestedTab);
+            foreach (var nt in tabNames)
             {
                 bool active = nt == _activeNestedTab;
                 string cap = nt;
-                var nb = NavigationTab(nt, active, 10, () =>
+                var nb = NavigationTab(nt, active, 14, () =>
                 {
                     if (_activeNestedTab == cap) return;
                     _activeNestedTab = cap;
@@ -1521,7 +1549,12 @@ namespace OpenDFT
         private UIElement BuildNestedSecurityToolsView()
         {
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+            grid.Margin = new Thickness(3);
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            grid.SizeChanged += (s, e) =>
+            {
+                if (e.WidthChanged) grid.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 500 ? 1.35 : 2, GridUnitType.Star);
+            };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 
@@ -1547,7 +1580,7 @@ namespace OpenDFT
             Grid.SetColumn(searchBorder, 0);
             searchRow.Children.Add(searchBorder);
 
-            _modelCombo = new ComboBox { Height = 26, FontSize = 11.5, Margin = new Thickness(0, 6, 0, 0) };
+            _modelCombo = new ComboBox { Height = 26, FontSize = 12, Margin = new Thickness(0, 9, 0, 0) };
             _modelCombo.SelectionChanged += (s, e) => UpdateModelSpecLabel();
             Grid.SetColumn(_modelCombo, 2);
             searchRow.Children.Add(_modelCombo);
@@ -1557,35 +1590,22 @@ namespace OpenDFT
             leftStack.Children.Add(_modelSpecText);
             PopulateModelCombo("");
 
-            var extraBtnRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            var drmBtn = CreateDftBlueButton("DRM / Widevine Info", 25);
-            drmBtn.Width = 135;
-            drmBtn.Margin = new Thickness(0, 0, 6, 0);
-            drmBtn.Click += async (s, e) => await ReadDrmInfoAsync();
-            extraBtnRow.Children.Add(drmBtn);
-
-            var logcatBtn = CreateDftBlueButton("Logcat Errors [*:E]", 25);
-            logcatBtn.Width = 130;
-            logcatBtn.Click += async (s, e) => await ReadLogcatErrorsAsync();
-            extraBtnRow.Children.Add(logcatBtn);
-            leftStack.Children.Add(extraBtnRow);
-
             Grid.SetColumn(leftStack, 0);
             grid.Children.Add(leftStack);
 
             var rightStack = new StackPanel();
             var bNet = CreateDftBlueButton("Check Network", 26, "\uE701");
-            bNet.Margin = new Thickness(0, 0, 0, 5);
+            bNet.Margin = new Thickness(0, 0, 0, 8);
             bNet.Click += async (s, e) => await ReadRadioDiagAsync();
             rightStack.Children.Add(bNet);
 
             var bDisUpd = CreateDftBlueButton("Disable Update(adb)", 26, "\uE711");
-            bDisUpd.Margin = new Thickness(0, 0, 0, 5);
+            bDisUpd.Margin = new Thickness(0, 0, 0, 8);
             bDisUpd.Click += async (s, e) => await DisableXiaomiUpdatesAsync();
             rightStack.Children.Add(bDisUpd);
 
             var bRestoreUpd = CreateDftBlueButton("Enable Update(adb)", 26, "\uE73E");
-            bRestoreUpd.Margin = new Thickness(0, 0, 0, 5);
+            bRestoreUpd.Margin = new Thickness(0, 0, 0, 8);
             bRestoreUpd.Click += async (s, e) => await RestoreXiaomiUpdatesAsync();
             rightStack.Children.Add(bRestoreUpd);
 
@@ -1609,8 +1629,8 @@ namespace OpenDFT
             inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var ph = new TextBlock { Text = placeholder, Foreground = B("#9CA3AF"), FontSize = 11.5, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0), IsHitTestVisible = false };
-            var tb = new TextBox { MaxLength = 15, IsEnabled = false, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Padding = new Thickness(5, 0, 2, 0) };
+            var ph = new TextBlock { Text = placeholder, Foreground = B("#808080"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0), IsHitTestVisible = false };
+            var tb = new TextBox { MaxLength = 15, IsEnabled = false, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 12, Padding = new Thickness(5, 0, 2, 0) };
             tb.PreviewTextInput += (s, e) => { e.Handled = e.Text.Any(c => c < '0' || c > '9'); };
             tb.TextChanged += (s, e) => ph.Visibility = string.IsNullOrEmpty(tb.Text) ? Visibility.Visible : Visibility.Collapsed;
             Grid.SetColumn(ph, 0);
@@ -1618,7 +1638,7 @@ namespace OpenDFT
             inner.Children.Add(ph);
             inner.Children.Add(tb);
 
-            var cnt = new TextBlock { Text = "0", Foreground = B("#9CA3AF"), FontSize = 10.5, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
+            var cnt = new TextBlock { Text = "0", Foreground = B("#9CA3AF"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
             Grid.SetColumn(cnt, 1);
             inner.Children.Add(cnt);
 
@@ -1881,7 +1901,8 @@ namespace OpenDFT
             top.Children.Add(installBtn);
             Grid.SetRow(top, 0); grid.Children.Add(top);
 
-            _pkgListBox = new ListBox { Height = 165, Background = B("#FAFAFA"), BorderBrush = B("#CCCCCC"), FontFamily = new FontFamily("Consolas"), FontSize = 11 };
+            _pkgListBox = new ListBox { Height = 165, Background = B("#FAFAFA"), BorderBrush = B("#CCCCCC"), FontSize = 12,
+                SelectionMode = SelectionMode.Extended, ToolTip = "Use Ctrl or Shift to select multiple apps for backup." };
             Grid.SetRow(_pkgListBox, 1); grid.Children.Add(_pkgListBox);
 
             var bottom = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
@@ -1891,12 +1912,24 @@ namespace OpenDFT
             var enBtn = CreateDftBlueButton("Enable", 23); enBtn.Width = 70; enBtn.Margin = new Thickness(0, 0, 5, 0);
             enBtn.Click += async (s, e) => { string pkg = SelectedPackageName(); if (pkg != null) await RunGuardedAdbAction("adb_enable_package", "Enable: " + pkg, packageName: pkg); };
             bottom.Children.Add(enBtn);
-            var pullBtn = new Button { Content = "Backup APK", Width = 88, Height = 23, Margin = new Thickness(0, 0, 5, 0), Style = StyleSlate, FontSize = 11 };
+            var pullBtn = new Button { Content = "Backup APK", MinWidth = 100, Height = 23, Padding = new Thickness(6,0,6,0),
+                Margin = new Thickness(0, 0, 5, 0), Style = StyleSlate, FontSize = 12, IsEnabled = false,
+                ToolTip = "Back up selected APK files, including splits. App data is excluded." };
             pullBtn.Click += async (s, e) => await BackupSelectedApkAsync();
             bottom.Children.Add(pullBtn);
             var unBtn = new Button { Content = "Uninstall", Width = 78, Height = 23, Style = StyleDanger, FontSize = 11 };
             unBtn.Click += async (s, e) => { string pkg = SelectedPackageName(); if (pkg != null) await RunGuardedAdbAction("adb_uninstall_user0", "Uninstall: " + pkg, packageName: pkg); };
             bottom.Children.Add(unBtn);
+            var list = _pkgListBox;
+            Action updateSelection = () =>
+            {
+                int count = list.SelectedItems.Count;
+                disBtn.IsEnabled = enBtn.IsEnabled = unBtn.IsEnabled = count == 1;
+                pullBtn.IsEnabled = count > 0;
+                pullBtn.Content = count > 1 ? "Backup Mass App (" + count + ")" : "Backup APK";
+            };
+            list.SelectionChanged += (s, e) => updateSelection();
+            updateSelection();
             Grid.SetRow(bottom, 2); grid.Children.Add(bottom);
             return grid;
         }
@@ -1947,15 +1980,16 @@ namespace OpenDFT
             _modelCombo.Items.Clear();
             foreach (var m in models) _modelCombo.Items.Add(m);
             _modelCombo.DisplayMemberPath = "DisplayText";
+            _modelSpecText.Visibility = _modelCombo.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (_modelCombo.Items.Count > 0) _modelCombo.SelectedIndex = 0;
-            else if (_modelSpecText != null) _modelSpecText.Text = "No matching model. Try another name or codename.";
+            else _modelSpecText.Text = "No matching model. Try another name or codename.";
         }
 
         private void UpdateModelSpecLabel()
         {
             if (_modelSpecText == null || _modelCombo == null) return;
             var spec = _modelCombo.SelectedItem as DeviceModelSpec;
-            _modelSpecText.Text = spec != null ? string.Format("Model: {0}  |  SoC: {1}\nKeys: {2}", spec.ModelCode, spec.Chipset, spec.BootloaderKeys) : "";
+            _modelCombo.ToolTip = spec != null ? string.Format("Model: {0}  |  SoC: {1}\nKeys: {2}", spec.ModelCode, spec.Chipset, spec.BootloaderKeys) : null;
         }
 
         private static GroupBox CreateDftGroupBox(string title)
@@ -1974,7 +2008,7 @@ namespace OpenDFT
 
         private static Button CreateDftBlueButton(string text, double height, string glyph = null)
         {
-            var button = new Button { Content = text, Height = height, Style = StyleBlue, FontSize = 11.5, Padding = new Thickness(4, 1, 4, 1) };
+            var button = new Button { Content = text, Height = height, Style = StyleBlue, FontSize = 12.25, Padding = new Thickness(4, 1, 4, 1) };
             System.Windows.Automation.AutomationProperties.SetName(button, text);
             if (glyph != null)
             {
@@ -1992,7 +2026,8 @@ namespace OpenDFT
             while (g.RowDefinitions.Count <= row) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var btn = CreateDftBlueButton(text, 26, glyph);
             btn.Margin = new Thickness(0, 0, 0, 4);
-            btn.Click += (s, e) => onClick();
+            if (onClick != null) btn.Click += (s, e) => onClick();
+            else btn.IsEnabled = false;
             Grid.SetRow(btn, row); Grid.SetColumn(btn, col == 0 ? 0 : 2);
             g.Children.Add(btn);
             return btn;
@@ -2068,7 +2103,8 @@ namespace OpenDFT
 
         private string SelectedPackageName()
         {
-            if (_pkgListBox == null || _pkgListBox.SelectedItem == null) { AppendLog("#D32F2F", "Select a package first."); return null; }
+            if (_pkgListBox == null || _pkgListBox.SelectedItems.Count != 1) { AppendLog("#D32F2F", "Select one package first."); return null; }
+            if (_packageDevice != SelectedAdbSerial()) { AppendLog("#D32F2F", "Reload packages for the selected device."); return null; }
             string raw = _pkgListBox.SelectedItem.ToString();
             int idx = raw.IndexOf(' ');
             return idx > 0 ? raw.Substring(0, idx) : raw;
@@ -2249,6 +2285,76 @@ namespace OpenDFT
             AppendLogRaw("#555555", "If the port does not appear, check the phone's dialer screen and scan COM ports. A local MiDiag APK can be selected from this button's right-click menu.");
         }
 
+        private async Task RecoveryEfsAsync(bool restore)
+        {
+            string serial = SelectedAdbSerial();
+            if (_isBusy || _isScanning || serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
+            {
+                AppendLog("#D32F2F", "Select an ADB device in TWRP recovery with root access.");
+                return;
+            }
+            string title = restore ? "Restore EFS" : "Backup EFS";
+            string source = null;
+            if (restore)
+            {
+                var dialog = new OpenFileDialog { Title = title, Filter = "OpenDFT TWRP EFS (*.ab)|*.ab" };
+                if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
+                if (dialog.ShowDialog(this) != true) return;
+                source = dialog.FileName;
+            }
+            if (_isBusy || _isScanning || SelectedAdbSerial() != serial || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
+            {
+                AppendLog("#D32F2F", "Recovery selection changed. Check the target and try again.");
+                return;
+            }
+            StartOperationRaw(title, true);
+            _rightWorkspace.IsEnabled = _adbCombo.IsEnabled = _portCombo.IsEnabled = false;
+            _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = false;
+            bool success = false;
+            string folder = null;
+            try
+            {
+                var recovery = _service.RecoveryEfs(serial);
+                var profile = await Task.Run(() => recovery.Probe());
+                string members = string.Join(", ", profile.Members);
+                AppendLogField("TWRP EFS", members);
+                string notice = restore
+                    ? "Restore this phone's EFS from " + Path.GetFileName(source) + "?\nOpenDFT will back up the current images first. An interrupted restore may disable cellular service."
+                    : "Save an unencrypted EFS backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
+                if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\nEFS: " + members, title,
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    _service.CancelCurrentOperation();
+                    return;
+                }
+                if (_service.IsCancelled) throw new OperationCanceledException();
+                folder = CreateBackupFolder("TWRP", restore ? "efs_restore" : "efs");
+                if (restore)
+                {
+                    bool changed = await Task.Run(() => recovery.Restore(profile, source, folder, message =>
+                        Dispatcher.Invoke(new Action(() => AppendLogRaw(ColBluePrimary, message)))));
+                    AppendLogRaw("#1B8A5A", changed ? "EFS restored and verified by read-back." : "EFS already matches. No writes.");
+                }
+                else
+                {
+                    string path = Path.Combine(folder, "efs.ab");
+                    await Task.Run(() => recovery.Backup(profile, path));
+                    AppendLogRaw("#1B8A5A", "TWRP EFS backup verified. Keep both files together.");
+                }
+                success = true;
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", title + " cancelled."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", title + " failed. " + ex.Message); }
+            finally
+            {
+                _rightWorkspace.IsEnabled = _adbCombo.IsEnabled = _portCombo.IsEnabled = true;
+                _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = true;
+                EndOperation(!success);
+                if (folder != null && Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any())
+                    OpenBackupFolder("EFS backups", folder);
+            }
+        }
+
         private static string BackupRoot
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OpenDFT", "Backups"); }
@@ -2296,7 +2402,7 @@ namespace OpenDFT
                 if (!_isBusy) return;
                 _progressBar.IsIndeterminate = false;
                 _progressBar.Value = pct;
-                _progressText.Foreground = pct > 50 ? Brushes.White : B("#111111");
+                _progressText.Foreground = B("#111111");
                 _progressText.Text = string.Format("{0:0}% ({1}/{2})", pct, current, total);
             }));
         }
@@ -2757,11 +2863,13 @@ namespace OpenDFT
 
         private async Task LoadPackagesAsync()
         {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             string serial = SelectedAdbSerial();
             if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
             bool sys = _pkgSystemCheck != null && _pkgSystemCheck.IsChecked == true;
             StartOperationRaw("Listing packages...");
             _cachedPackages = await Task.Run(() => _service.ListPackages(serial, sys));
+            _packageDevice = serial;
             ApplyPackageFilter();
             AppendLogRaw("#1B8A5A", _cachedPackages.Count + " packages loaded.");
             EndOperation();
@@ -2787,13 +2895,36 @@ namespace OpenDFT
         private async Task BackupSelectedApkAsync()
         {
             string serial = SelectedAdbSerial();
-            string pkg = SelectedPackageName();
-            if (serial == null || pkg == null) return;
-            string dstFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "OpenDFT_APK_Backups");
-            StartOperationRaw("Backing up APK: " + pkg);
-            var res = await Task.Run(() => _service.BackupPackageApk(serial, pkg, dstFolder));
-            AppendLogRaw(res.Success ? "#1B8A5A" : "#D32F2F", res.Success ? "Saved:\n" + res.Stdout : "Error: " + res.Error);
-            EndOperation();
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            if (serial == null || serial != _packageDevice) { AppendLog("#D32F2F", "Reload packages for the selected device."); return; }
+            var packages = _pkgListBox.SelectedItems.Cast<string>().Select(p => p.Split(' ')[0]).Distinct().ToList();
+            if (packages.Count == 0) { AppendLog("#D32F2F", "Select at least one app."); return; }
+            StartOperationRaw(packages.Count > 1 ? "Backup Mass App" : "Backup APK", true);
+            _rightWorkspace.IsEnabled = _adbCombo.IsEnabled = _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = false;
+            string folder = null;
+            int done = 0;
+            try
+            {
+                folder = CreateBackupFolder("ADB", "apk");
+                for (int i = 0; i < packages.Count; i++)
+                {
+                    if (_service.IsCancelled) break;
+                    var pkg = packages[i];
+                    var result = await Task.Run(() => _service.BackupPackageApk(serial, pkg, folder));
+                    if (result.Success) done++;
+                    AppendLogRaw(result.Success ? "#1B8A5A" : "#D32F2F",
+                        pkg + (result.Success ? "  OK" : "  " + (result.Error ?? "Backup failed.")));
+                    SetProgressPercent(i + 1, packages.Count);
+                }
+                AppendLogField("Apps backed up", done + " / " + packages.Count);
+            }
+            catch (Exception ex) { AppendLog("#D32F2F", ex.Message); }
+            finally
+            {
+                _rightWorkspace.IsEnabled = _adbCombo.IsEnabled = _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = true;
+                EndOperation(done != packages.Count);
+                OpenBackupFolder("APK backups", folder);
+            }
         }
 
         private async Task RunGuardedAdbAction(string actionId, string title, string packageName = null, string localFile = null)
@@ -3091,7 +3222,7 @@ namespace OpenDFT
             _stopBtn.IsEnabled = false;
             _progressBar.IsIndeterminate = false;
             _progressBar.Value = cancelled || failed ? 0 : 100;
-            _progressText.Foreground = cancelled || failed ? B("#B91C1C") : Brushes.White;
+            _progressText.Foreground = cancelled || failed ? B("#B91C1C") : B("#111111");
             _progressText.Text = cancelled ? "Stopped" : failed ? "Failed" : "100%";
             _service.BeginOperation();
         }

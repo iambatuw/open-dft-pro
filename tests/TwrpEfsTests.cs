@@ -1,0 +1,153 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Security.Cryptography;
+
+namespace OpenDFT.Tests
+{
+    internal static class TwrpEfsTests
+    {
+        const string Fstab = "/efs1 emmc /dev/block/bootdevice/by-name/modemst1 flags=backup=1;display=EFS\n/efs2 emmc /dev/block/bootdevice/by-name/modemst2 flags=backup=1;subpartitionof=/efs1";
+
+        static byte[] Header(string name, int offset, Action<byte[]> init = null)
+        {
+            var bytes = new byte[512];
+            Encoding.ASCII.GetBytes("TWRP").CopyTo(bytes, 0);
+            Encoding.ASCII.GetBytes(name).CopyTo(bytes, 8);
+            if (init != null) init(bytes);
+            BitConverter.GetBytes(TwrpEfs.Crc(bytes)).CopyTo(bytes, offset);
+            return bytes;
+        }
+
+        static byte[] Archive(byte marker, int size = 4096)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(Header("twstreamheader", 40, b => { b[24] = 2; b[32] = 3; }));
+                foreach (var member in new[] { "efs1", "efs2" })
+                {
+                    writer.Write(Header("twimage", 40, b =>
+                    {
+                        BitConverter.GetBytes((long)size).CopyTo(b, 24);
+                        b[32] = 0x56; // Unused for raw TWRP images.
+                        Encoding.ASCII.GetBytes(member + ".emmc.win").CopyTo(b, 44);
+                    }));
+                    const int chunk = 1024 * 1024 - 512;
+                    byte[] data = new byte[((size + chunk - 1) / chunk) * chunk];
+                    data[0] = marker;
+                    data[size - 1] = marker;
+                    for (int offset = 0; offset < data.Length; offset += chunk)
+                    {
+                        writer.Write(Header("twdatablock", 24));
+                        writer.Write(data, offset, chunk);
+                    }
+                    using (var hash = MD5.Create())
+                    {
+                        var digest = BitConverter.ToString(hash.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
+                        var trailer = Header("md5trailer", 24, b => Encoding.ASCII.GetBytes(digest).CopyTo(b, 32));
+                        BitConverter.GetBytes(TwrpEfs.Crc(trailer.Concat(BitConverter.GetBytes((long)size)).ToArray())).CopyTo(trailer, 28);
+                        writer.Write(trailer);
+                    }
+                }
+                writer.Write(Header("twendadb", 24));
+                return stream.ToArray();
+            }
+        }
+
+        static bool Reject(Action action)
+        {
+            try { action(); return false; }
+            catch (InvalidDataException) { return true; }
+            catch (IOException) { return true; }
+        }
+
+        public static void Run(Action<bool, string> check)
+        {
+            check(TwrpEfs.Crc(Encoding.ASCII.GetBytes("123456789")) == 0xcbf43926, "TWRP CRC32 reference vector");
+            check(Reject(() => TwrpEfs.ParseProfile("/data ext4 /dev/testing/a flags=backup=1","test")), "EFS requires a declared recovery group");
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab.Split('\n')[0],"test")), "Missing second EFS image rejected");
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab.Replace("/efs2", "/data"),"test")), "Unrelated subpartition rejected");
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab.Replace("modemst1", "userdata"), "test")), "Unexpected EFS partition rejected");
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab + "\n/efs2 emmc /dev/block/by-name/data flags=backup=1", "test")), "Ambiguous EFS mapping rejected");
+            check(TwrpEfs.ParseProfile(Fstab + "\n/efsc emmc /dev/block/by-name/fsc flags=backup=1;subpartitionof=/efs1\n/efsg emmc /dev/block/by-name/fsg flags=backup=1;subpartitionof=/efs1", "test").Members.Length == 4, "Four-member recovery layout");
+            string folder = Path.Combine(Path.GetTempPath(), "OpenDFT-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string uid = "2000", hardware = "TEST-HW1";
+                byte[] device = Archive(1);
+                int restores = 0;
+                bool ignore = false, stop = false;
+                var recovery = new TwrpEfs("TEST", (args, timeout) =>
+                {
+                    var ok = new ActionResult { Success = true, ExitCode = 0 };
+                    if (args[0] != "-s" || args[1] != "TEST") throw new Exception("Missing ADB target");
+                    if (args[2] == "shell")
+                    {
+                        if (args[3] == "id -u") ok.Stdout = uid;
+                        else if (args[3].Contains("ro.twrp.version")) ok.Stdout = "3.7.0";
+                        else if (args[3].Contains("ro.boot.serialno")) ok.Stdout = hardware;
+                        else if (args[3].Contains("ro.product.device")) ok.Stdout = "test";
+                        else if (args[3].Contains("fstab")) ok.Stdout = Fstab;
+                        else throw new Exception("Unknown probe");
+                    }
+                    else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "efs1")
+                        File.WriteAllBytes(args[4], device);
+                    else if (args[2] == "restore")
+                    {
+                        restores++;
+                        if (!ignore) device = File.ReadAllBytes(args[3]);
+                    }
+                    else throw new Exception("Unexpected ADB operation");
+                    return ok;
+                }, () => stop);
+                check(Reject(() => recovery.Probe()), "Non-root recovery rejected");
+                uid = "0";
+                var profile = recovery.Probe();
+                check(TwrpEfs.Inspect(new MemoryStream(Archive(5, 1048576)), profile).Contains("efs2=1048576/"),
+                    "Multiple TWRP data blocks per image with final padding");
+                string path = Path.Combine(folder, "backup.ab");
+                File.WriteAllBytes(path, device);
+                check(Reject(() => recovery.Restore(profile, path, folder, s => {})) && restores == 0, "Missing EFS device binding blocks restore");
+                File.Delete(path);
+                recovery.Backup(profile, path);
+                check(File.Exists(path + ".binding") && File.ReadAllBytes(path).SequenceEqual(device), "Verified recovery backup and device binding");
+                check(Reject(() => recovery.Backup(profile, path)), "Existing EFS archive preserved");
+                hardware = "TEST-HW2";
+                check(Reject(() => recovery.Restore(recovery.Probe(), path, folder, s => {})) && restores == 0, "Foreign-device recovery rejected");
+                hardware = "TEST-HW1";
+                byte[] corrupt = (byte[])device.Clone();
+                corrupt[1600] ^= 1;
+                check(Reject(() => TwrpEfs.Inspect(new MemoryStream(corrupt), profile)), "Corrupt EFS payload rejected");
+                check(Reject(() => TwrpEfs.Inspect(new MemoryStream(device, 0, device.Length - 1), profile)), "Truncated EFS footer rejected");
+                File.WriteAllBytes(path, corrupt);
+                check(Reject(() => recovery.Restore(profile, path, folder, s => {})) && restores == 0, "Modified backup blocked before restore");
+                File.WriteAllBytes(path, device);
+                check(!recovery.Restore(profile, path, folder, s => {}) && restores == 0, "EFS match skips restore");
+                device = Archive(2);
+                string cancelled = Directory.CreateDirectory(Path.Combine(folder, "cancelled")).FullName;
+                bool stopped = false;
+                try { recovery.Restore(profile, path, cancelled, message => stop = message.StartsWith("Restoring")); }
+                catch (OperationCanceledException) { stopped = true; }
+                check(stopped && restores == 0 && File.Exists(Path.Combine(cancelled, "before.ab.binding")), "Stop before restore preserves recovery copy");
+                stop = false;
+                string mismatch = Directory.CreateDirectory(Path.Combine(folder, "size")).FullName;
+                device = Archive(2, 8192);
+                check(Reject(() => recovery.Restore(profile, path, mismatch, s => {})) && restores == 0, "Different EFS image size blocks restore");
+                device = Archive(2);
+                string other = Directory.CreateDirectory(Path.Combine(folder, "restore")).FullName;
+                check(recovery.Restore(profile, path, other, s => {}) && restores == 1 &&
+                    File.Exists(Path.Combine(other,"before.ab.binding")) && File.Exists(Path.Combine(other,"after.ab.binding")),
+                    "Simulated EFS rollback, restore and independent read-back");
+                device = Archive(3);
+                ignore = true;
+                string failed = Directory.CreateDirectory(Path.Combine(folder, "failed")).FullName;
+                check(Reject(() => recovery.Restore(profile, path, failed, s => {})) && restores == 2,
+                    "No success when mock recovery acknowledges but fails to apply backup");
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+    }
+}
