@@ -751,35 +751,8 @@ namespace OpenDFT
 
         public List<string> InspectOdinTarHeaders(string tarPath)
         {
-            var items = new List<string>();
-            if (string.IsNullOrWhiteSpace(tarPath) || !File.Exists(tarPath))
-                return items;
-
             using (var fs = File.OpenRead(tarPath))
-            {
-                byte[] header = new byte[512];
-                while (fs.Read(header, 0, 512) == 512)
-                {
-                    bool allZero = true;
-                    for (int i = 0; i < 512; i++) { if (header[i] != 0) { allZero = false; break; } }
-                    if (allZero) break;
-
-                    string name = Encoding.ASCII.GetString(header, 0, 100).TrimEnd('\0', ' ');
-                    string sizeOctal = Encoding.ASCII.GetString(header, 124, 12).TrimEnd('\0', ' ');
-                    long size = 0;
-                    try { size = Convert.ToInt64(sizeOctal, 8); } catch { }
-
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        double mb = size / (1024.0 * 1024.0);
-                        items.Add(string.Format("{0,-30} ({1:0.0} MB)", name, mb));
-                    }
-
-                    long blocks = (size + 511) / 512;
-                    fs.Seek(blocks * 512, SeekOrigin.Current);
-                }
-            }
-            return items;
+                return FirmwareInspector.InspectTar(fs, tarPath.EndsWith(".tar.md5", StringComparison.OrdinalIgnoreCase), () => IsCancelled);
         }
 
         public ActionResult ExecuteSafeAction(SafeActionRequest req)
@@ -821,13 +794,12 @@ namespace OpenDFT
         public ActionResult CaptureScreenshot(string serial, string localSavePath)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            string remoteTmp = "/sdcard/opendft_cap.png";
+            string remoteTmp = "/sdcard/opendft_" + Guid.NewGuid().ToString("N") + ".png";
             var r1 = RunProcess(_adbPath, new[] { "-s", s, "shell", "screencap", "-p", remoteTmp }, 10000);
             if (!r1.Success) return r1;
 
-            var r2 = RunProcess(_adbPath, new[] { "-s", s, "pull", remoteTmp, localSavePath }, 15000);
-            RunProcess(_adbPath, new[] { "-s", s, "shell", "rm", "-f", remoteTmp }, 5000);
-            return r2;
+            try { return RunProcess(_adbPath, new[] { "-s", s, "pull", remoteTmp, localSavePath }, 15000); }
+            finally { RunProcess(_adbPath, new[] { "-s", s, "shell", "rm", "-f", remoteTmp }, 5000); }
         }
     }
 }

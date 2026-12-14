@@ -69,6 +69,7 @@ namespace OpenDFT.Tests
         private static void Main()
         {
             TestSmartTestLauncher();
+            FirmwareInspectorTests.Run(Assert);
             // SafetyGuard tests
             Assert(SafetyGuard.SanitizeSerial("A51FB9C9") == "A51FB9C9", "SanitizeSerial valid");
 
@@ -262,6 +263,14 @@ namespace OpenDFT.Tests
 
             var fbList = OutputParsers.ParseFastbootDevices("A51FB9C9\tfastboot\n");
             Assert(fbList.Count == 1 && fbList[0].Serial == "A51FB9C9", "ParseFastbootDevices parses serial");
+            var mixedFastboot = OutputParsers.ParseFastbootDevices("error: fastboot failed\n< waiting for any device >\nfailed\nabc fastboot usb:3\n");
+            Assert(mixedFastboot.Count == 1 && mixedFastboot[0].Serial == "abc",
+                "Fastboot skips warnings, errors and waiting messages");
+            Assert(OutputParsers.ParseAdbDevices("error: device not found\n* daemon started successfully *\nabc recovery\ndef unauthorized\nother status").Count == 2,
+                "ADB preserves recovery and unauthorized devices without counting error lines");
+            Assert(SafetyGuard.EvaluateActionSafety(new SafeActionRequest { ActionId="adb_reboot_system", Serial="demo", Mode=ActionTargetMode.Fastboot }).Blocked &&
+                   SafetyGuard.EvaluateActionSafety(new SafeActionRequest { ActionId="fastboot_reboot", Serial="demo", Mode=ActionTargetMode.Adb }).Blocked,
+                "Reject action requests routed to the wrong transport");
 
             Assert(OutputParsers.DetectChipHint("MTP", @"USB\VID_2717&PID_FF40\A51FB9C9") == "Xiaomi USB", "DetectChipHint detects Xiaomi VID_2717");
             Assert(OutputParsers.DetectChipHint("Qualcomm HS-USB QDLoader 9008", @"USB\VID_05C6") == "Qualcomm", "DetectChipHint detects Qualcomm 9008");

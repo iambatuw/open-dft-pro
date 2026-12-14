@@ -23,7 +23,9 @@ namespace OpenDFT
                     continue;
 
                 var parts = Regex.Split(line, @"\s+");
-                if (parts.Length < 2) continue;
+                if (parts.Length < 2 || parts[0].EndsWith(":") ||
+                    !Regex.IsMatch(parts[1], @"^(device|offline|unauthorized|authorizing|recovery|sideload|rescue|bootloader|connecting|detached)$"))
+                    continue;
 
                 var dev = new AdbDevice { Serial = parts[0], State = parts[1] };
                 for (int i = 2; i < parts.Length; i++)
@@ -53,12 +55,12 @@ namespace OpenDFT
                 string line = raw.Trim();
                 if (string.IsNullOrEmpty(line)) continue;
                 var parts = Regex.Split(line, @"\s+");
-                if (parts.Length >= 1)
+                if (parts.Length >= 2 && !parts[0].EndsWith(":") && (parts[1] == "fastboot" || parts[1] == "fastbootd"))
                 {
                     list.Add(new FastbootDevice
                     {
                         Serial = parts[0],
-                        Mode = parts.Length >= 2 ? parts[1] : "fastboot"
+                        Mode = parts[1]
                     });
                 }
             }

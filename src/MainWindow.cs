@@ -67,7 +67,6 @@ namespace OpenDFT
         private ComboBox _packageType;
         private TextBox _pkgFilterBox;
         private ListView _partListView;
-        private ListBox _odinTarList;
         private List<PackageInfo> _cachedPackages = new List<PackageInfo>();
         private string _packageDevice;
         private string _lastApkDir;
@@ -173,6 +172,7 @@ namespace OpenDFT
                 try { Process.Start(new ProcessStartInfo("https://developer.android.com/studio/run/win-usb") { UseShellExecute = true }); }
                 catch (Exception ex) { AppendLog("#D32F2F", "Could not open URL: " + ex.Message); }
             });
+            drvBtn.ContextMenu = drvMenu;
             drvBtn.Click += (s, e) => { drvMenu.PlacementTarget = drvBtn; drvMenu.IsOpen = true; };
             leftStack.Children.Add(drvBtn);
             leftStack.Children.Add(CreateTopUtilButton("Changelog", () => ShowChangelog()));
@@ -194,6 +194,7 @@ namespace OpenDFT
             AddMenuItem(settings, "DIAG Codes", ShowDialDiagReference);
             var settingsButton = CreateTopUtilButton("Settings", () => settings.IsOpen = true);
             settings.PlacementTarget = settingsButton;
+            settingsButton.ContextMenu = settings;
             settings.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             leftStack.Children.Add(settingsButton);
             Grid.SetColumn(leftStack, 0);
@@ -529,7 +530,7 @@ namespace OpenDFT
             _fastbootTable = null;
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Xiaomi Special") { RenderXiaomiSpecialWorkspace(); return; }
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Fastboot") { RenderXiaomiFastbootWorkspace(); return; }
-            if (_activeBrand == BrandTab.Huawei) { RenderHuaweiWorkspace(); return; }
+            if (_activeBrand == BrandTab.Huawei && _activeSubTab != "Service EDL") { RenderHuaweiWorkspace(); return; }
             if (_activeBrand == BrandTab.MediaTek && _activeSubTab == "BROM / Preloader")
             {
                 SetWorkspace(BuildPortScanner(true), true);
@@ -752,6 +753,7 @@ namespace OpenDFT
             AddMenuItem(rebootMenu, "Reboot Sideload (ADB)", async () => await RunGuardedAdbAction("adb_reboot_sideload", "Reboot Sideload"));
             AddMenuItem(rebootMenu, "Reboot Qualcomm EDL [9008] (ADB)", async () => await RunGuardedAdbAction("adb_reboot_edl", "Reboot EDL 9008"));
             AddMenuItem(rebootMenu, "Reboot System from Fastboot", async () => await RunGuardedFastbootAction("fastboot_reboot", "Fastboot -> Reboot System"));
+            rebootBtn.ContextMenu = rebootMenu;
             rebootBtn.Click += (s, e) => { rebootMenu.PlacementTarget = rebootBtn; rebootMenu.IsOpen = true; };
             Grid.SetRow(rebootBtn, 2);
             Grid.SetColumn(rebootBtn, 2);
@@ -773,7 +775,8 @@ namespace OpenDFT
             }
             AddGridBtn(g2, 0, 1, "Make Root", () => { _activeSubTab = "Make Root"; RebuildSubTabs(); RenderRightWorkspace(); }, "\uE90F");
             AddGridBtn(g2, 1, 1, "Backup EFS", async () => await RecoveryEfsAsync(false), "\uE74E");
-            AddGridBtn(g2, 2, 0, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E");
+            AddGridBtn(g2, 2, 0, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E")
+                .ToolTip = "Saves raw system properties to Backups. May include personal identifiers.";
             AddGridBtn(g2, 2, 1, "Restore EFS", async () => await RecoveryEfsAsync(true), "\uE896");
             gbTwrp.Content = g2;
             rightToolsStack.Children.Add(gbTwrp);
@@ -1145,32 +1148,15 @@ namespace OpenDFT
         private void RenderSamsungOdinInspectorWorkspace()
         {
             var stack = new StackPanel();
-            var gb = CreateDftGroupBox("Samsung Flash — Odin Package Inspector (BL / AP / CP / CSC)");
+            var gb = CreateDftGroupBox("Odin Package (BL / AP / CP / CSC)");
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock
-            {
-                Text = "Inspect official Samsung Odin .tar / .tar.md5 firmware archives (verifies internal .img / .bin partition entries cleanly without unsafe flashing) and reboot Samsung devices into Download Mode.",
-                FontSize = 11,
-                Foreground = B("#444444"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
+            var results = new ListBox { Height = 280, FontSize = 12 };
 
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            var browseTar = CreateDftBlueButton("Inspect Odin .tar / .tar.md5 File...", 25);
+            var btnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var browseTar = CreateDftBlueButton("Inspect TAR / TAR.MD5", 26);
             browseTar.Width = 220;
             browseTar.Margin = new Thickness(0, 0, 8, 0);
-            browseTar.Click += (s, e) =>
-            {
-                var dlg = new OpenFileDialog { Filter = "Samsung Odin Tar (*.tar;*.tar.md5)|*.tar;*.tar.md5" };
-                if (dlg.ShowDialog() == true)
-                {
-                    var items = _service.InspectOdinTarHeaders(dlg.FileName);
-                    _odinTarList.Items.Clear();
-                    foreach (var it in items) _odinTarList.Items.Add(it);
-                    AppendLog("#1B8A5A", string.Format("Odin TAR '{0}': {1} entries found.", Path.GetFileName(dlg.FileName), items.Count));
-                }
-            };
+            browseTar.Click += async (s, e) => await InspectFirmwareAsync(results, false);
             btnRow.Children.Add(browseTar);
 
             var rebDl = CreateDftBlueButton("Reboot Download Mode (ADB)", 25);
@@ -1179,12 +1165,11 @@ namespace OpenDFT
             btnRow.Children.Add(rebDl);
             sp.Children.Add(btnRow);
 
-            _odinTarList = new ListBox { Height = 280, Background = B("#FAFAFA"), BorderBrush = B("#CCCCCC"), FontFamily = new FontFamily("Consolas"), FontSize = 11 };
-            sp.Children.Add(_odinTarList);
+            sp.Children.Add(results);
 
             gb.Content = sp;
             stack.Children.Add(gb);
-            SetWorkspace(stack);
+            SetWorkspace(stack, true);
         }
 
         private void RenderSamsungCscDownloadWorkspace()
@@ -1229,33 +1214,46 @@ namespace OpenDFT
         private void RenderUnisocPacWorkspace()
         {
             var stack = new StackPanel();
-            var gb = CreateDftGroupBox("Unisoc (SPD) Firmware Inspector (.pac) & Port Status");
+            var gb = CreateDftGroupBox("Unisoc Firmware (.pac)");
             var sp = new StackPanel();
 
-            var cpuRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            cpuRow.Children.Add(new TextBlock { Text = "Unisoc CPU :  ", VerticalAlignment = VerticalAlignment.Center, FontSize = 11.5 });
-            var cpuCombo = new ComboBox { Height = 24, FontSize = 11 };
-            foreach (var cpu in new[] { "Auto Detect", "Unisoc T820 (UMS9620)", "Unisoc T760", "Unisoc T616 / T612 / T606", "Unisoc SC9863A" }) cpuCombo.Items.Add(cpu);
-            cpuCombo.SelectedIndex = 0;
-            cpuRow.Children.Add(cpuCombo);
-            sp.Children.Add(cpuRow);
-
-            var pacBtn = CreateDftBlueButton("Inspect .pac Firmware Size & Signature", 26);
-            pacBtn.Width = 250;
-            pacBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            pacBtn.Click += (s, e) =>
-            {
-                var dlg = new OpenFileDialog { Filter = "Spreadtrum PAC (*.pac)|*.pac" };
-                if (dlg.ShowDialog() == true)
-                {
-                    var fi = new FileInfo(dlg.FileName);
-                    AppendLog(ColBluePrimary, string.Format("PAC Package: {0} | Size: {1:0.0} MB", fi.Name, fi.Length / (1024.0 * 1024.0)));
-                }
-            };
+            var results = new ListBox { Height = 280, FontSize = 12 };
+            var pacBtn = CreateDftBlueButton("Inspect PAC / Check CRC", 26);
+            pacBtn.Margin = new Thickness(0, 0, 0, 8);
+            pacBtn.Click += async (s, e) => await InspectFirmwareAsync(results, true);
             sp.Children.Add(pacBtn);
+            sp.Children.Add(results);
             gb.Content = sp;
             stack.Children.Add(gb);
-            SetWorkspace(stack);
+            SetWorkspace(stack, true);
+        }
+
+        private async Task InspectFirmwareAsync(ListBox results, bool pac)
+        {
+            if (_isBusy || _isScanning) return;
+            var dialog = new OpenFileDialog { Filter = pac ? "Unisoc PAC (*.pac)|*.pac" : "Samsung Odin TAR (*.tar;*.tar.md5)|*.tar;*.tar.md5" };
+            if (dialog.ShowDialog(this) != true || _isBusy) return;
+            string path = dialog.FileName;
+            results.ItemsSource = null;
+            StartOperationRaw(pac ? "Inspect PAC" : "Inspect Odin TAR", true);
+            bool complete = false;
+            try
+            {
+                var lines = await Task.Run(() =>
+                {
+                    if (!pac) return _service.InspectOdinTarHeaders(path);
+                    using (var input = File.OpenRead(path)) return FirmwareInspector.InspectPac(input, () => _service.IsCancelled);
+                });
+                if (_service.IsCancelled) return;
+                results.ItemsSource = lines;
+                AppendLogField("File", Path.GetFileName(path));
+                AppendLogField("Checks passed", pac ? "Header, file table, CRC1, CRC2" :
+                    path.EndsWith(".tar.md5", StringComparison.OrdinalIgnoreCase) ? "TAR structure, MD5" : "TAR structure");
+                complete = true;
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#555555", "Inspection stopped."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            finally { EndOperation(!complete); }
         }
 
         private void RenderDiagBrandWorkspace()
@@ -1302,26 +1300,16 @@ namespace OpenDFT
                 bVi.Click += async (s, e) => await RunGuardedAdbAction("adb_enable_diag_vivo", "Open Vivo *#558# Diag");
                 row.Children.Add(bVi);
             }
+            if (_activeBrand == BrandTab.Unisoc)
+                sp.Children.Add(BuildUsbScanner("Unisoc USB", "VID_1782"));
             else
             {
-                var bQr = CreateDftBlueButton("Enable Diag (Root)", 26);
-                bQr.Width = 150;
-                bQr.Margin = new Thickness(0, 0, 8, 6);
-                bQr.Click += async (s, e) => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)");
-                row.Children.Add(bQr);
-
-                var bQn = CreateDftBlueButton("Enable Diag(new)", 26);
-                bQn.Width = 150;
-                bQn.Margin = new Thickness(0, 0, 8, 6);
-                bQn.Click += async (s, e) => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)");
-                row.Children.Add(bQn);
+                var scanP = CreateDftBlueButton("Scan Windows COM Ports", 26);
+                scanP.Width = 180;
+                scanP.Margin = new Thickness(0, 0, 8, 6);
+                scanP.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
+                row.Children.Add(scanP);
             }
-
-            var scanP = CreateDftBlueButton("Scan Windows COM Ports", 26);
-            scanP.Width = 180;
-            scanP.Margin = new Thickness(0, 0, 8, 6);
-            scanP.Click += async (s, e) => await RefreshAllConnectionsAsync(quiet: false);
-            row.Children.Add(scanP);
 
             sp.Children.Add(row);
             gb.Content = sp;
@@ -1331,15 +1319,19 @@ namespace OpenDFT
 
         private UIElement BuildPortScanner(bool mediaTek)
         {
-            string label = mediaTek ? "MediaTek USB" : "Qualcomm EDL (9008)";
+            return mediaTek ? BuildUsbScanner("MediaTek USB", "VID_0E8D")
+                            : BuildUsbScanner("Qualcomm EDL (9008)", "VID_05C6&PID_9008");
+        }
+
+        private UIElement BuildUsbScanner(string label, string hardwareId)
+        {
             var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             var scan = CreateDftBlueButton("Scan " + label, 27, "\uE721");
             var status = new TextBlock { FontSize = 11.5, Margin = new Thickness(2, 5, 0, 2), TextWrapping = TextWrapping.Wrap };
             Action report = () =>
             {
-                var ports = _comPorts.Where(port => mediaTek
-                    ? (port.PnpDeviceId ?? "").IndexOf("VID_0E8D", StringComparison.OrdinalIgnoreCase) >= 0
-                    : (port.PnpDeviceId ?? "").IndexOf(@"VID_05C6&PID_9008", StringComparison.OrdinalIgnoreCase) >= 0)
+                var ports = _comPorts.Where(port =>
+                    (port.PnpDeviceId ?? "").IndexOf(hardwareId, StringComparison.OrdinalIgnoreCase) >= 0)
                     .Select(port => port.DisplayLabel).ToList();
                 status.Text = _scanErrors[2] != null ? "USB scan failed" :
                     ports.Count > 0 ? string.Join(Environment.NewLine, ports) : "No " + label + " device";
@@ -2823,19 +2815,26 @@ namespace OpenDFT
         private async Task ExportDiagnosticSnapshotAsync()
         {
             string serial = SelectedAdbSerial();
-            if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
-
+            if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLog("#D32F2F", "Select an authorized ADB device while idle."); return; }
+            bool complete = false;
             StartOperationRaw("Exporting device & modem metadata snapshot...");
-            var info = await Task.Run(() => _service.ReadDeviceDetailedInfo(serial));
-            var props = await Task.Run(() => _service.ReadRawShellDiagnostic(serial, "getprop"));
-            string outPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                string.Format("OpenDFT_{0}_{1}.txt", info.Codename, DateTime.Now.ToString("yyyyMMdd_HHmmss")));
-
-            File.WriteAllText(outPath,
-                string.Format("OpenDFT Diagnostic Snapshot\nModel: {0} ({1})\nAndroid: {2}\nModem: {3}\nBootloader: {4}\n\n--- GETPROP ---\n{5}",
-                info.Model, info.Codename, info.AndroidVersion, info.Baseband, info.FlashLocked, props.Stdout));
-            AppendLogRaw("#1B8A5A", "Snapshot saved: " + outPath);
-            EndOperation();
+            try
+            {
+                var info = await Task.Run(() => _service.ReadDeviceDetailedInfo(serial));
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
+                var props = await Task.Run(() => _service.ReadRawShellDiagnostic(serial, "getprop"));
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
+                if (!props.Success || string.IsNullOrWhiteSpace(props.Stdout))
+                    throw new IOException("No system properties received.");
+                string outPath = Path.Combine(CreateBackupFolder("ADB", "props"), "device.txt");
+                using (var writer = new StreamWriter(new FileStream(outPath, FileMode.CreateNew, FileAccess.Write)))
+                    writer.Write("OpenDFT Diagnostic Snapshot\nModel: {0} ({1})\nAndroid: {2}\nModem: {3}\nBootloader: {4}\n\n--- GETPROP ---\n{5}",
+                        info.Model, info.Codename, info.AndroidVersion, info.Baseband, info.FlashLocked, props.Stdout);
+                complete = true;
+                AppendLogRaw("#1B8A5A", "Snapshot saved: " + outPath);
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            finally { EndOperation(!complete); }
         }
 
         private async Task BrowseAndTempBootImgAsync()
@@ -2918,14 +2917,22 @@ namespace OpenDFT
         private async Task CaptureScreenshotAsync()
         {
             string serial = SelectedAdbSerial();
-            if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
+            if (!HasAndroid(serial)) { AppendLog("#D32F2F", "Select an authorized ADB device."); return; }
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             var dlg = new SaveFileDialog { Filter = "PNG Image (*.png)|*.png", FileName = "OpenDFT_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png" };
             if (dlg.ShowDialog() != true) return;
+            if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLog("#D32F2F", "Check the ADB target and retry."); return; }
+            string path = dlg.FileName;
+            bool complete = false;
             StartOperationRaw("Capturing Screenshot...");
-            var res = await Task.Run(() => _service.CaptureScreenshot(serial, dlg.FileName));
-            AppendLogRaw(res.Success ? "#1B8A5A" : "#D32F2F", res.Success ? "Saved: " + dlg.FileName : "Failed: " + res.Error);
-            EndOperation(!res.Success);
+            try
+            {
+                var res = await Task.Run(() => _service.CaptureScreenshot(serial, path));
+                complete = res.Success;
+                AppendLogRaw(complete ? "#1B8A5A" : "#D32F2F", complete ? "Saved: " + path : "Failed: " + res.Error);
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            finally { EndOperation(!complete); }
         }
 
         private async Task LoadPartitionsAsync(bool log = false)
@@ -3075,6 +3082,8 @@ namespace OpenDFT
             try
             {
                 var res = await Task.Run(() => _service.ExecuteSafeAction(req));
+                if (req.ActionId == "adb_install_apk" && !DiagPortProbe.InstallConfirmed(res))
+                    throw new IOException(DiagPortProbe.FormatInstallFailure(res));
                 completed = res.Success;
                 if (res.Success)
                 {
@@ -3090,6 +3099,10 @@ namespace OpenDFT
                 EndOperation(!completed);
             }
             await RefreshAllConnectionsAsync(quiet: true);
+            if (completed && req.Serial == _packageDevice && HasAndroid(req.Serial) &&
+                (req.ActionId == "adb_install_apk" || req.ActionId == "adb_enable_package" ||
+                 req.ActionId == "adb_disable_package" || req.ActionId == "adb_uninstall_user0"))
+                await LoadPackagesAsync();
         }
 
         private void OpenDriverDiagnostics(bool openDevMgmt)

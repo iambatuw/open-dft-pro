@@ -8,10 +8,57 @@ $type = $window.GetType()
 $flags = [Reflection.BindingFlags]'Instance,NonPublic'
 $tabs = $type.GetMethod('GetSubTabsForBrand', [Reflection.BindingFlags]'Static,NonPublic')
 $count = 0
+$views = 0
+$inventory = [Collections.Generic.List[object]]::new()
+$events = [Windows.UIElement].GetProperty('EventHandlersStore',$flags)
+$dispatch = Get-Content (Join-Path $PSScriptRoot '..\src\MainWindow.cs') -Raw
+$dispatch = $dispatch.Substring($dispatch.IndexOf('private async Task ExecuteSelectedRadioOpAsync()'))
+$dispatch = $dispatch.Substring(0,$dispatch.IndexOf('private static Border CreateReadonlyRowBox'))
+$handlers = [regex]::Matches($dispatch,'case "([a-z0-9_]+)":') | ForEach-Object { $_.Groups[1].Value }
+$seen = [Collections.Generic.HashSet[string]]::new()
 
-function Test-WorkspaceLayout([string]$name) {
-    $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+# Read the application's logical controls and click handlers without invoking them.
+function Test-ApplicationControls($element, [string]$view) {
+    if ($element -isnot [Windows.DependencyObject]) { return }
+    if ($element -is [Windows.Controls.Button] -or $element -is [Windows.Controls.MenuItem]) {
+        $menu = $element -is [Windows.Controls.MenuItem]
+        $event = if ($menu) { [Windows.Controls.MenuItem]::ClickEvent } else { [Windows.Controls.Button]::ClickEvent }
+        $name = [Windows.Automation.AutomationProperties]::GetName($element)
+        if (!$name) { $name = if ($menu) { $element.Header } else { $element.Content } }
+        if ($name -is [Windows.Controls.Panel]) {
+            $name = ($name.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] } | ForEach-Object { $_.Text }) -join ' '
+        }
+        if (!$name) { throw "Unnamed control in $view" }
+        $store = $events.GetValue($element)
+        $wired = $null -ne $store -and $store.GetRoutedEventHandlers($event).Length -gt 0
+        if (!$wired -and ($element.IsEnabled -or $name -notin 'Wipe EFS','Wipe EFS(adb) New')) {
+            throw "No Click handler for $view / $name"
+        }
+        $inventory.Add([pscustomobject]@{ View=$view; Control=if ($menu) {'Menu'} else {'Button'}; Label=$name; State=if ($wired) {'Wired'} else {'Unavailable'} })
+    }
+    if ($element -is [Windows.FrameworkElement] -and $element.ReadLocalValue([Windows.FrameworkElement]::ContextMenuProperty) -is [Windows.Controls.ContextMenu]) {
+        Test-ApplicationControls $element.ContextMenu $view
+    }
+    if ($element -is [Windows.Controls.RadioButton]) {
+        $key = $null
+        if ($element.GroupName -eq 'ServiceOp') {
+            $ops = $type.GetField('_radioOps',$flags).GetValue($window)
+            foreach ($kv in $ops.GetEnumerator()) { if ($kv.Value -eq $element) { $key = $kv.Key; break } }
+            if (!$key -or $key -notin $handlers) { throw "Missing radio dispatch in $view for $($element.Content)" }
+            $null = $seen.Add($key)
+        }
+        $inventory.Add([pscustomobject]@{ View=$view; Control='Radio'; Label=$element.Content; State=if ($key) { $key } else { 'Choice' } })
+    }
+    foreach ($child in [Windows.LogicalTreeHelper]::GetChildren($element)) {
+        if ($child -is [Windows.DependencyObject]) { Test-ApplicationControls $child $view }
+    }
+}
+
+function Test-WorkspaceLayout([string]$name, [bool]$render = $true) {
+    if ($render) { $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@()) }
     $viewer = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child
+    Test-ApplicationControls $viewer.Content $name
+    $script:views++
     foreach ($width in 1200,780,980) {
         $root = $window.Content
         $root.Measure([Windows.Size]::new($width,560))
@@ -26,6 +73,8 @@ function Test-WorkspaceLayout([string]$name) {
 }
 
 try {
+    Test-ApplicationControls $window.Content.Children[0] 'Top menu'
+    Test-ApplicationControls $window.Content.Children[1].Children[0] 'Connection panel'
     foreach ($brand in [Enum]::GetValues([OpenDFT.BrandTab])) {
         $type.GetField('_activeBrand',$flags).SetValue($window,$brand)
         $type.GetMethod('UpdateBrandTabStyles',$flags).Invoke($window,@())
@@ -42,11 +91,33 @@ try {
                     $type.GetField('_xiaomiFastbootNestedTab',$flags).SetValue($window,$tab)
                     Test-WorkspaceLayout "$brand / $name / $tab"
                 }
+            } elseif (($brand -eq 'Huawei' -and $name -ne 'Service EDL') -or ($brand -eq 'Xiaomi' -and $name -eq 'MediaTek')) {
+                $field = if ($brand -eq 'Huawei') { '_huaweiNestedTab' } else { '_mtkNestedTab' }
+                foreach ($nested in 'Services','Flash') {
+                    $type.GetField($field,$flags).SetValue($window,$nested)
+                    Test-WorkspaceLayout "$brand / $name / $nested"
+                }
+            } elseif ($name -in 'ADB / Fastboot','Fastboot / ADB') {
+                foreach ($fastbootMode in $false,$true) {
+                    $type.GetMethod('RenderTransportToolkit',$flags).Invoke($window,@($fastbootMode,$true))
+                    $mode = if ($fastbootMode) { 'Fastboot' } else { 'ADB' }
+                    Test-WorkspaceLayout "$brand / $name / $mode" $false
+                }
             } else {
                 Test-WorkspaceLayout "$brand / $name"
             }
         }
     }
+    $unused = $handlers | Where-Object { !$seen.Contains($_) }
+    if ($unused) { throw "No UI path to radio operations: $unused" }
+    $edl = @($inventory | Where-Object View -eq 'Huawei / Service EDL')
+    $unisoc = @($inventory | Where-Object View -eq 'Unisoc / DIAG Tools')
+    if ('Scan Qualcomm EDL (9008)' -notin $edl.Label) { throw 'Missing Huawei EDL scanner' }
+    if ('Scan Unisoc USB' -notin $unisoc.Label -or $unisoc.Label -like 'Enable Diag*') { throw 'Incorrect Unisoc tools' }
+    $csvOptions = @{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
+    $inventory | Export-Csv -Path (Join-Path $PSScriptRoot '..\release\OpenDFT-feature-audit.csv') -Encoding UTF8 @csvOptions
+    Write-Output "Audited $views views, $($inventory.Count) control appearances, $($seen.Count) radio actions."
     # Exercise only actions that exit locally when both device collections are empty.
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Xiaomi)
     $type.GetField('_activeSubTab',$flags).SetValue($window,'Xiaomi Special')

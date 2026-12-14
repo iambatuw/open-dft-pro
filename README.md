@@ -11,8 +11,9 @@
   - **Samsung**: `Flash (Odin .tar/.tar.md5 Inspector)`, `Download / CSC` (Knox Warranty Bit, CSC, OneUI), `Service EDL`, `Adb Tools / MTP` (`*#0*#` test menüsü, `adb reboot download`).
   - **Qualcomm** — `EDL Service`, `Diag & QCN`, `Adb Toolkit`, `Fastboot Toolkit` ve `Sideload Toolkit`. `EDL Service` 9008 bağlantısını Windows üzerinden tarar. Birden fazla rawprogram XML seçebilir, bölüm veya dosya adıyla arayabilirsiniz. LUN, sektör ve kaynak dosya bilgileri seçilen XML dosyalarından gelir. Cihazın bölüm tablosu EDL üzerinden okunmaz.
   - **MediaTek** — `Services` içinde model ve tuş bilgisi, `Flash (Scatter)`, `BROM / Preloader` için MediaTek USB aygıt listesi ve `ADB / Fastboot`.
-  - **Huawei**: `MediaTek`, `HiSilicon`, `Service EDL` (`Services` / `Flash` alt görünümü).
-  - **Oppo/Realme**, **Vivo**, **Unisoc (.pac & T760/T820)**, **Rockchip**, **Google(pixel)** (`init_boot` / Tensor G1–G4): Her birine özgü model listesi, Diag tetikleyici ve servis menüleri.
+  - **Huawei** altında `MediaTek` ve `HiSilicon` ortak servis görünümünü kullanır. `Service EDL` 9008 portunu tarar ve yerel rawprogram XML dosyalarını listeler.
+  - **Unisoc** altında USB port taraması ve PAC başlığı, dosya tablosu ve CRC kontrolleri bulunur. Samsung paketleri için TAR yapısı ve desteklenen `.tar.md5` son ekleri denetlenir. Bu kontroller imzayı veya model uyumunu doğrulamaz.
+  - **Oppo/Realme**, **Vivo**, **Rockchip** ve **Google(pixel)** ortak ADB ve Fastboot araçlarını kullanır. Kullanılabilir işlemler sekmeye göre değişir.
 - **Temizlenmiş `Read Info [adb]` & `Read Info [Diag]` Çıktısı**:
   - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
   - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
@@ -52,10 +53,12 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -Sta -ExecutionPolicy Bypass -File .\tests\WorkspaceSmoke.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (85 birim testi)
+- `tests\OpenDFT.Tests.exe` derleme sırasında çalışır.
+- İkinci komut WPF görünümlerini telefon bağlamadan denetler ve `release\OpenDFT-feature-audit.csv` üretir. `Wired` düğmenin tıklama olayına bağlı olduğunu, `Unavailable` işlem sunulmadığını gösterir. Radyo seçenekleri için işlem anahtarı yazılır.
 
 ## Güvenlik araştırması referansları
 

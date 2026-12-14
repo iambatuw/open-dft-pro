@@ -92,6 +92,10 @@ namespace OpenDFT
 
             try
             {
+                if (string.IsNullOrEmpty(req.ActionId) ||
+                    !(req.Mode == ActionTargetMode.Adb && req.ActionId.StartsWith("adb_", StringComparison.Ordinal) ||
+                      req.Mode == ActionTargetMode.Fastboot && req.ActionId.StartsWith("fastboot_", StringComparison.Ordinal)))
+                    throw new ArgumentException("Action and device mode do not match.");
                 string serial = SanitizeSerial(req.Serial);
                 preview.Args.Add("-s");
                 preview.Args.Add(serial);

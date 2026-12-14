@@ -24,6 +24,29 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `Make Root` | Kernel, gerçek `init_boot` varlığı, slot, root ve kilit durumunu analiz eder; `fastboot boot` yalnızca Fastboot kilidi açık raporlarsa çalışır | Uyumlu imaj ve cihaz desteği gerekir |
 | `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
 
+## TR Tools PRO ile karşılaştırma
+
+REA ile TR Tools PRO 2.0.6.0 için Windows PE kaynakları ve içe aktarımları incelendi. Dokuz kaynağın tamamı simge, simge grubu, sürüm veya manifest verisiydi. Açık pencerede Windows UI Automation ile Xiaomi Qualcomm General sayfasının kontrol adları okundu. Diğer ekranlar kullanıcının paylaştığı görüntülerden karşılaştırıldı. TR Tools üzerinde işlem başlatılmadı. Bu bulgular bir düğmenin telefona hangi komutu gönderdiğini göstermez.
+
+| Karşılaştırılan ekran | OpenDFT karşılığı ve sınırı |
+| --- | --- |
+| General | ADB, Fastboot ve COM taraması, bilgi okuma, güncelleyici paketini yönetme ve durdurma mevcut. Tek tık Root, UnRoot ve hesap kilidi atlatma eşdeğerleri yok. |
+| IMEI / DIAG | Xiaomi Special ve Qualcomm altında DIAG ve QCN araçları var. Smart Test Config için üreticinin erişime açık bir giriş sunması gerekiyor. TR Tools ile aynı açılış yöntemi doğrulanmadı. Critical Data ve Store EFS için eşdeğer bir aktarım doğrulanmadı. |
+| EDL Service | Qualcomm, Huawei, Samsung ve Xiaomi aynı port ve XML görünümünü kullanır. XML bilgileri cihazdan okunan bölüm tablosu yerine geçmez. |
+| ADB ve Fastboot Toolkit | Bilgi, bölüm, slot ve yeniden başlatma seçenekleri bağlantı türüne göre ayrılır. Bazı markaların Services sekmeleri ortak ADB işlemlerini tekrarlar. |
+| Sideload Toolkit | Mi Asistan ile aynı görünüm kullanılır. Sideload üzerinden EFS silme ve fabrika ayarlarına döndürme yok. |
+
+## Çevrimdışı kontrol sonuçları
+
+REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.292 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
+
+- 202 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
+- WPF denetimi 48 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 144 yerleşim kontrolü ve 14 çevrimdışı düğme testi geçti.
+- CSV'deki 603 satır, tekrarlanan kontrolleri de sayar. 195 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 309 radyo seçeneği 32 ayrı işlem anahtarıyla eşleşti. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
+- ADB ve Fastboot hata satırlarının cihaz sayılması ve yanlış bağlantı türüyle işlem başlatılması için regresyon testleri eklendi. APK kurulumu açık başarı yanıtı gerektirir. Cihaz özellikleri yedeği benzersiz bir klasöre kaydedilir ve kişisel bilgiler içerebilir.
+- Unisoc için [PacTool](https://github.com/ofsgit/PacTool) ve [PAC ayrıştırıcısı](https://github.com/pentestpartners/firmwareparsers/blob/main/unisoc_pac_parser.py) ile karşılaştırılan düzende dosya boyutu, kayıt sınırları ve iki CRC denetlenir. Testler sentetik paketlerle yapıldı.
+- Samsung için [TAR.MD5 biçimi](https://fileinfo.com/extension/tar.md5) ve [paket oluşturma örneği](https://github.com/minhmc2007/Samsung-Firmware-Maker) incelendi. TAR başlıkları, dosya sınırları, bitiş blokları ve varsa desteklenen MD5 eki denetlenir. Windows tar ile oluşturulan bir arşiv, MD5 ekiyle ve eksiz olarak ayrıca okundu. Üretici imzası, gerçek cihaz uyumu ve tüm paket türleri doğrulanmadı.
+
 ## Redmi Note 12 5G (`sunstone`)
 
 Xiaomi'nin [ürün sayfası](https://www.mi.com/in/product/redmi-note-12-5g/specs/) Snapdragon 4 Gen 1 yongasını, [kılavuzu](https://alsgp0.fds.api.xiaomi.com/gl123/Redmi/Redmi%20Note%2012%205G/%E9%87%8F%E4%BA%A7/_M17_%E5%85%A5%E9%97%A8%E6%8C%87%E5%8D%97_en%20ar%20HK_A_20221117.pdf) 22111317G modelini doğrular. `sunstone` aygıt kataloğuna eklendi. `init_boot` hedefi mevcut Android sürümünden tahmin edilmez; cihazın bölüm tablosundan okunur. [AOSP](https://source.android.com/docs/core/architecture/partitions/generic-boot) bu bölümün Android 13 ile **piyasaya çıkan** cihazlarda kullanıldığını belirtir.
