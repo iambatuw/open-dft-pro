@@ -177,11 +177,59 @@ namespace OpenDFT
             return string.Join("\n", hashes.Select(pair => pair.Key + "=" + pair.Value));
         }
 
-        static byte[] Receipt(Stream file, Profile profile)
+        static string ArchiveHash(Stream file, Func<bool> stop)
         {
             file.Position = 0;
             using (var h = SHA256.Create())
-                return Encoding.UTF8.GetBytes("OpenDFT-EFS-v1\n" + profile.Binding + "\n" + Hex(h.ComputeHash(file)));
+            {
+                var buffer = new byte[1024 * 1024];
+                int count;
+                while ((count = file.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (stop()) throw new OperationCanceledException();
+                    h.TransformBlock(buffer, 0, count, null, 0);
+                }
+                h.TransformFinalBlock(new byte[0], 0, 0);
+                return Hex(h.Hash);
+            }
+        }
+
+        // Offline verification compares the bytes to the original local receipt only.
+        // Restore additionally checks the current device profile and TWRP framing.
+        internal static long VerifyBackup(string source, Func<bool> stop)
+        {
+            using (var file = File.OpenRead(source))
+            {
+                CheckReceipt(file, source, null, stop);
+                return file.Length;
+            }
+        }
+
+        static void CheckReceipt(Stream file, string source, Profile profile, Func<bool> stop)
+        {
+            if (stop()) throw new OperationCanceledException();
+            if (!source.EndsWith(".ab", StringComparison.OrdinalIgnoreCase) || !File.Exists(source + ".binding"))
+                throw new InvalidDataException("Select an OpenDFT EFS backup with its original .binding file.");
+            if (file.Length < 1024 || file.Length > 3L * 1024 * 1024 * 1024)
+                throw new InvalidDataException("Invalid EFS archive length.");
+            string[] proof;
+            using (var input = new BinaryReader(File.OpenRead(source + ".binding")))
+            {
+                long size = input.BaseStream.Length;
+                if (size < 1 || size > 16384) throw new InvalidDataException("Invalid EFS binding length.");
+                try
+                {
+                    var data = ProtectedData.Unprotect(input.ReadBytes((int)size), null, DataProtectionScope.CurrentUser);
+                    proof = Encoding.UTF8.GetString(data).Split('\n');
+                }
+                catch (CryptographicException ex)
+                {
+                    throw new InvalidDataException("Cannot read this binding. Check the file and Windows user account.", ex);
+                }
+            }
+            if (proof.Length != 3 || proof[0] != "OpenDFT-EFS-v1" || !Regex.IsMatch(proof[1], @"\A[A-F0-9]{64}\z") ||
+                (profile != null && proof[1] != profile.Binding) || proof[2] != ArchiveHash(file, stop))
+                throw new InvalidDataException("Backup, device or EFS layout mismatch.");
         }
 
         internal string Backup(Profile profile, string path)
@@ -190,36 +238,41 @@ namespace OpenDFT
             string partial = path + ".partial";
             if (File.Exists(path) || File.Exists(partial) || File.Exists(path + ".binding"))
                 throw new IOException("Backup destination is already in use.");
+            bool createdBinding = false, published = false;
             try
             {
                 Run(300000, "backup", "-f", partial, "--twrp", profile.Target);
+                if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed during backup.");
                 string images;
                 using (var file = File.OpenRead(partial))
                 {
                     images = Inspect(file, profile);
-                    var receipt = ProtectedData.Protect(Receipt(file, profile), null, DataProtectionScope.CurrentUser);
+                    var data = Encoding.UTF8.GetBytes("OpenDFT-EFS-v1\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
+                    var receipt = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
                     using (var bind = new FileStream(path + ".binding", FileMode.CreateNew, FileAccess.Write))
                     {
+                        createdBinding = true;
                         bind.Write(receipt, 0, receipt.Length);
                         bind.Flush(true);
                     }
                 }
+                if (cancelled()) throw new OperationCanceledException();
                 File.Move(partial, path);
+                published = true;
                 return images;
             }
-            finally { if (File.Exists(partial)) File.Delete(partial); }
+            finally
+            {
+                if (createdBinding && !published) File.Delete(path + ".binding");
+                if (File.Exists(partial)) File.Delete(partial);
+            }
         }
 
         internal bool Restore(Profile profile, string source, string folder, Action<string> status)
         {
-            if (!source.EndsWith(".ab", StringComparison.OrdinalIgnoreCase) || !File.Exists(source + ".binding") ||
-                new FileInfo(source + ".binding").Length > 16384)
-                throw new InvalidDataException("Select an OpenDFT EFS backup with its original .binding file.");
             using (var file = File.OpenRead(source))
             {
-                var proof = ProtectedData.Unprotect(File.ReadAllBytes(source + ".binding"), null, DataProtectionScope.CurrentUser);
-                if (!proof.SequenceEqual(Receipt(file, profile)))
-                    throw new InvalidDataException("Backup, device or EFS layout mismatch.");
+                CheckReceipt(file, source, profile, cancelled);
                 string expected = Inspect(file, profile);
                 status("Backing up current EFS before restore...");
                 string current = Backup(profile, Path.Combine(folder, "before.ab"));

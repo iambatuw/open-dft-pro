@@ -623,13 +623,15 @@ namespace OpenDFT
             var logs = new List<string>();
             var activeList = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
             var disabledList = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
-            if (disabledList != null && disabledList.Success && PackageListContains(disabledList.Stdout, pkg))
+            if (!ValidUserPackageList(activeList) || disabledList == null || !disabledList.Success)
+                throw new IOException("Cannot verify the current Xiaomi updater state.");
+            if (PackageListContains(disabledList.Stdout, pkg))
             {
                 logs.Add(pkg + " -> already disabled for user 0");
                 return logs;
             }
 
-            bool activeForUser0 = activeList != null && activeList.Success && PackageListContains(activeList.Stdout, pkg);
+            bool activeForUser0 = PackageListContains(activeList.Stdout, pkg);
             if (!activeForUser0)
             {
                 var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });
@@ -652,10 +654,14 @@ namespace OpenDFT
                     logs.Add(pkg + " -> disabled for user 0 (verified)");
                     return logs;
                 }
+                throw new IOException("Updater state could not be verified. No uninstall attempted.");
             }
 
             // MIUI / HyperOS may block disable-user with SecurityException; fall back to uninstall for user 0 (-k preserves data, reversible via install-existing).
             string disableErr = res == null ? "null result" : (!string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
+            if (res == null || !new[] { res.Error, res.Stderr, res.Stdout }.Any(text =>
+                    (text ?? "").IndexOf("SecurityException", StringComparison.OrdinalIgnoreCase) >= 0))
+                throw new IOException("Updater state unknown. No uninstall attempted. " + disableErr);
             var unRes = runAdb(new[] { "shell", "pm", "uninstall", "-k", "--user", "0", pkg });
             bool unOk = unRes != null && unRes.Success && (unRes.Stdout ?? "").IndexOf("Failure", StringComparison.OrdinalIgnoreCase) < 0;
             if (!unOk)
@@ -665,11 +671,17 @@ namespace OpenDFT
             }
 
             var checkActive = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
-            if (checkActive == null || !checkActive.Success || PackageListContains(checkActive.Stdout, pkg))
+            if (!ValidUserPackageList(checkActive) || PackageListContains(checkActive.Stdout, pkg))
                 throw new IOException("Updater uninstall command ran, but removal for user 0 could not be verified.");
 
             logs.Add(pkg + " -> disable-user rejected (" + disableErr + "); uninstalled for user 0 (verified, reversible)");
             return logs;
+        }
+
+        private static bool ValidUserPackageList(ActionResult result)
+        {
+            return result != null && result.Success && (result.Stdout ?? "").Split(new[] { '\r', '\n' })
+                .Any(line => line.Trim().StartsWith("package:", StringComparison.Ordinal) && line.Trim().Length > 8);
         }
 
         public static bool PackageListContains(string output, string packageName)
@@ -696,7 +708,8 @@ namespace OpenDFT
         {
             const string pkg = "com.android.updater";
             var activeList = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
-            bool activeForUser0 = activeList != null && activeList.Success && PackageListContains(activeList.Stdout, pkg);
+            if (!ValidUserPackageList(activeList)) throw new IOException("Cannot verify the current Xiaomi updater state.");
+            bool activeForUser0 = PackageListContains(activeList.Stdout, pkg);
             if (!activeForUser0)
             {
                 var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });

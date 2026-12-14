@@ -79,7 +79,7 @@ namespace OpenDFT.Tests
                 string uid = "2000", hardware = "TEST-HW1";
                 byte[] device = Archive(1);
                 int restores = 0;
-                bool ignore = false, stop = false;
+                bool ignore = false, stop = false, swapDuringBackup = false;
                 var recovery = new TwrpEfs("TEST", (args, timeout) =>
                 {
                     var ok = new ActionResult { Success = true, ExitCode = 0 };
@@ -94,7 +94,10 @@ namespace OpenDFT.Tests
                         else throw new Exception("Unknown probe");
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "efs1")
+                    {
                         File.WriteAllBytes(args[4], device);
+                        if (swapDuringBackup) hardware = "TEST-HW2";
+                    }
                     else if (args[2] == "restore")
                     {
                         restores++;
@@ -112,8 +115,26 @@ namespace OpenDFT.Tests
                 File.WriteAllBytes(path, device);
                 check(Reject(() => recovery.Restore(profile, path, folder, s => {})) && restores == 0, "Missing EFS device binding blocks restore");
                 File.Delete(path);
+                swapDuringBackup = true;
+                check(Reject(() => recovery.Backup(profile, path)) && !File.Exists(path) &&
+                    !File.Exists(path + ".partial") && !File.Exists(path + ".binding"),
+                    "Device changed during EFS backup leaves no trusted archive");
+                swapDuringBackup = false;
+                hardware = "TEST-HW1";
                 recovery.Backup(profile, path);
                 check(File.Exists(path + ".binding") && File.ReadAllBytes(path).SequenceEqual(device), "Verified recovery backup and device binding");
+                check(TwrpEfs.VerifyBackup(path, () => false) == device.Length, "Offline verification matches the EFS archive to its receipt");
+                int calls = 0;
+                bool cancelledHash = false;
+                try { TwrpEfs.VerifyBackup(path, () => ++calls == 2); }
+                catch (OperationCanceledException) { cancelledHash = true; }
+                check(cancelledHash, "Offline EFS verification respects STOP while hashing");
+                var receipt = File.ReadAllBytes(path + ".binding");
+                File.WriteAllBytes(path + ".binding", new byte[16385]);
+                check(Reject(() => TwrpEfs.VerifyBackup(path, () => false)), "Oversized EFS receipt rejected");
+                File.WriteAllBytes(path + ".binding", new byte[128]);
+                check(Reject(() => TwrpEfs.VerifyBackup(path, () => false)), "Invalid EFS receipt rejected");
+                File.WriteAllBytes(path + ".binding", receipt);
                 check(Reject(() => recovery.Backup(profile, path)), "Existing EFS archive preserved");
                 hardware = "TEST-HW2";
                 check(Reject(() => recovery.Restore(recovery.Probe(), path, folder, s => {})) && restores == 0, "Foreign-device recovery rejected");
@@ -123,6 +144,7 @@ namespace OpenDFT.Tests
                 check(Reject(() => TwrpEfs.Inspect(new MemoryStream(corrupt), profile)), "Corrupt EFS payload rejected");
                 check(Reject(() => TwrpEfs.Inspect(new MemoryStream(device, 0, device.Length - 1), profile)), "Truncated EFS footer rejected");
                 File.WriteAllBytes(path, corrupt);
+                check(Reject(() => TwrpEfs.VerifyBackup(path, () => false)), "Offline EFS verification detects archive changes");
                 check(Reject(() => recovery.Restore(profile, path, folder, s => {})) && restores == 0, "Modified backup blocked before restore");
                 File.WriteAllBytes(path, device);
                 check(!recovery.Restore(profile, path, folder, s => {}) && restores == 0, "EFS match skips restore");

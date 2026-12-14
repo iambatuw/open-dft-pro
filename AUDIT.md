@@ -13,7 +13,8 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `Read Info [Diag]` | Qualcomm COM portuna DIAG sürüm isteği gönderir; ADB varsa radyo özetini ayrıca okur | Gerekli; tam DIAG NV okuması değildir |
 | `Enable Diag (Root)` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister. İlk seçenek Xiaomi ve Qualcomm'da sağ tıklama menüsündedir. | Üretici USB yapılandırması izin vermeyebilir. |
 | `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |
-| `Disable Update(adb)` / `Enable Update(adb)` | Yalnızca `com.android.updater` paketini kullanıcı 0 için kapatır/açar; paket durumunu ikinci ADB sorgusuyla doğrular | Gerekli; üretici sürümüne göre paket adı değişebilir |
+| `Disable MI Update` / `Enable MI Update` | Xiaomi güncelleyicisinin kullanıcı 0 durumunu kontrol eder. Devre dışı bırakma açıkça reddedilirse onay kapsamında kullanıcı 0 için kaldırma denenebilir. | Zaman aşımı ve sonuç doğrulama hatasında kaldırma yapılmadığı simülasyonda test edildi. |
+| `Verify EFS Backup` | Mevcut Windows kullanıcısının korumalı kaydındaki SHA-256 ile yerel arşivi karşılaştırır. | Cihaz gerektirmez. Telefonla eşleşme ve kurtarma uyumluluğu bu kontrolde sınanmaz. |
 | `QCN Tool` | Numaralı NV kayıtlarını seçilen abonelik ve ID aralığında tarar. Geri yüklemede önce okunabilen hedef kayıtları yedekler, sonra sırayla yazar ve geri okur. Bileşik dosyanın yapısını içerikleri göstermeden özetler. | Simüle modem ve dosya testleri geçti. Gerçek cihazdan alınmış EFS içeren QCN örneği yapısal olarak incelendi. `WRITE QCN` bu örnekteki EFS içeriğini geri yükleyemez. |
 | `Backup EFS` / `Restore EFS` | Root yetkili TWRP kurtarma ortamında [v3 akışını](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/adbbu/twadbstream.h) ve [uyumlu bölüm düzenini](https://github.com/TeamWin/android_device_xiaomi_dipper/blob/android-9.0/recovery.fstab) denetler. Geri yükleme aynı cihaza bağlı OpenDFT arşivi gerektirir. | Sentetik akış ve ADB simülasyonu kullanıldı. Gerçek TWRP sürümleri ve telefonlar doğrulanmadı. |
 | `Wipe EFS` / `Wipe EFS(adb) New` | Devre dışı. [TWRP komut işleyicisinde](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/openrecoveryscript.cpp) genel bir EFS sıfırlama işlemi yok. | Bölüm silme denenmedi. |
@@ -30,7 +31,7 @@ REA ile TR Tools PRO 2.0.6.0 için Windows PE kaynakları ve içe aktarımları 
 
 | Karşılaştırılan ekran | OpenDFT karşılığı ve sınırı |
 | --- | --- |
-| General | ADB, Fastboot ve COM taraması, bilgi okuma, güncelleyici paketini yönetme ve durdurma mevcut. Tek tık Root, UnRoot ve hesap kilidi atlatma eşdeğerleri yok. |
+| General | Qualcomm altında iki sütunlu 12 seçenek bulunur. Bilgi okuma, güncelleyici yönetimi, EFS yedekleme, doğrulama ve geri yükleme buradan başlatılır. Tek tık Root, UnRoot ve hesap kilidi atlatma eşdeğerleri yok. |
 | IMEI / DIAG | Xiaomi Special ve Qualcomm altında DIAG ve QCN araçları var. Smart Test Config için üreticinin erişime açık bir giriş sunması gerekiyor. TR Tools ile aynı açılış yöntemi doğrulanmadı. Critical Data ve Store EFS için eşdeğer bir aktarım doğrulanmadı. |
 | EDL Service | Qualcomm, Huawei, Samsung ve Xiaomi aynı port ve XML görünümünü kullanır. XML bilgileri cihazdan okunan bölüm tablosu yerine geçmez. |
 | ADB ve Fastboot Toolkit | Bilgi, bölüm, slot ve yeniden başlatma seçenekleri bağlantı türüne göre ayrılır. Bazı markaların Services sekmeleri ortak ADB işlemlerini tekrarlar. |
@@ -38,11 +39,17 @@ REA ile TR Tools PRO 2.0.6.0 için Windows PE kaynakları ve içe aktarımları 
 
 ## Çevrimdışı kontrol sonuçları
 
-REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.292 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
+REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.305 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
 
-- 202 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
-- WPF denetimi 48 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 144 yerleşim kontrolü ve 14 çevrimdışı düğme testi geçti.
-- CSV'deki 603 satır, tekrarlanan kontrolleri de sayar. 195 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 309 radyo seçeneği 32 ayrı işlem anahtarıyla eşleşti. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
+| İnceleme | Kanıt | Sonuç ve kapsam |
+| --- | --- | --- |
+| TR Tools PRO | `inspect-native-exports` ve `inspect-pe-resources` | Dışa aktarılan işlev sayısı sıfır. Dokuz kaynakta uygulama kodu görülmedi. IMEI veya EFS işlem kodu elde edilmedi. Dahili işlevlerin davranışı belirlenemedi. |
+| OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair ve NvBackupService için üye taraması tamamlandı. General, arşiv kontrolü, EFS geri yükleme ve mevcut DIAG işlemlerinin metotları derlemede bulundu. Bu bulgu telefon testi yerine geçmez. |
+| Yedek bütünlüğü | Sentetik TWRP arşivleri ve ADB yanıtları | Yedek alırken cihaz değiştiğinde arşiv yayımlanmadı. Eksik, bozuk veya aşırı büyük kayıt ve değiştirilmiş arşiv reddedildi. Doğrulama sırasında durdurma sınandı. |
+
+- 210 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
+- WPF denetimi 49 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 147 yerleşim kontrolü ve 25 çevrimdışı düğme testi geçti.
+- CSV'deki 624 satır, tekrarlanan kontrolleri de sayar. 196 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 329 radyo seçeneği 40 ayrı işlem anahtarıyla eşleşti. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
 - ADB ve Fastboot hata satırlarının cihaz sayılması ve yanlış bağlantı türüyle işlem başlatılması için regresyon testleri eklendi. APK kurulumu açık başarı yanıtı gerektirir. Cihaz özellikleri yedeği benzersiz bir klasöre kaydedilir ve kişisel bilgiler içerebilir.
 - Unisoc için [PacTool](https://github.com/ofsgit/PacTool) ve [PAC ayrıştırıcısı](https://github.com/pentestpartners/firmwareparsers/blob/main/unisoc_pac_parser.py) ile karşılaştırılan düzende dosya boyutu, kayıt sınırları ve iki CRC denetlenir. Testler sentetik paketlerle yapıldı.
 - Samsung için [TAR.MD5 biçimi](https://fileinfo.com/extension/tar.md5) ve [paket oluşturma örneği](https://github.com/minhmc2007/Samsung-Firmware-Maker) incelendi. TAR başlıkları, dosya sınırları, bitiş blokları ve varsa desteklenen MD5 eki denetlenir. Windows tar ile oluşturulan bir arşiv, MD5 ekiyle ve eksiz olarak ayrıca okundu. Üretici imzası, gerçek cihaz uyumu ve tüm paket türleri doğrulanmadı.

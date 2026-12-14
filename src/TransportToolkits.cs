@@ -24,6 +24,37 @@ namespace OpenDFT
             }
         }
 
+        private void RenderQualcommGeneral()
+        {
+            var stack = new StackPanel();
+            AddProcessPanel(stack, new[] {
+                Tuple.Create("adb_read", "Read Info [adb]"),
+                Tuple.Create("diag_menu", "Enable Diag"),
+                Tuple.Create("diag_read", "Read Info [Diag]"),
+                Tuple.Create("adb_radio", "Network & SIM"),
+                Tuple.Create("adb_dis_upd", "Disable MI Update"),
+                Tuple.Create("adb_en_upd", "Enable MI Update"),
+                Tuple.Create("efs_backup", "Backup EFS"),
+                Tuple.Create("efs_restore", "Restore EFS"),
+                Tuple.Create("efs_verify", "Verify EFS Backup"),
+                Tuple.Create("qcn_inspect", "Inspect QCN / XQCN"),
+                Tuple.Create("adb_props", "Backup Device Props"),
+                Tuple.Create("open_backups", "Open Backups")
+            });
+            SetWorkspace(stack, true);
+        }
+
+        private void AddProcessPanel(StackPanel stack, Tuple<string, string>[] ops)
+        {
+            var group = CreateDftGroupBox("Process");
+            group.Content = CreateRadioOperationGrid(ops);
+            stack.Children.Add(group);
+            var start = CreateDftBlueButton("Start", 29, "\uE90F");
+            start.Margin = new Thickness(0, 8, 0, 8);
+            start.Click += async (sender, args) => await ExecuteSelectedRadioOpAsync();
+            stack.Children.Add(start);
+        }
+
         private void RenderTransportToolkit(bool fastboot, bool combined)
         {
             var stack = new StackPanel();
@@ -63,13 +94,19 @@ namespace OpenDFT
                 Tuple.Create("adb_temproot", "Kernel & GKI"),
                 Tuple.Create("ports_scan", "Scan PORT")
             };
-            var group = CreateDftGroupBox("Process");
-            group.Content = CreateRadioOperationGrid(ops);
-            stack.Children.Add(group);
-            var start = CreateDftBlueButton("Start", 29, "\uE90F");
-            start.Margin = new Thickness(0, 8, 0, 8);
-            start.Click += async (sender, args) => await ExecuteSelectedRadioOpAsync();
-            stack.Children.Add(start);
+            if (!fastboot && _activeBrand == BrandTab.Qualcomm)
+            {
+                var adb = new List<Tuple<string, string>>(ops);
+                adb.InsertRange(3, new[] {
+                    Tuple.Create("adb_dis_upd", "Disable MI Update"),
+                    Tuple.Create("adb_en_upd", "Enable MI Update"),
+                    Tuple.Create("efs_backup", "Backup EFS"),
+                    Tuple.Create("efs_restore", "Restore EFS"),
+                    Tuple.Create("efs_verify", "Verify EFS Backup")
+                });
+                ops = adb.ToArray();
+            }
+            AddProcessPanel(stack, ops);
             if (fastboot)
             {
                 _fastbootTable = new ListView { Height = 220, Visibility = Visibility.Collapsed };

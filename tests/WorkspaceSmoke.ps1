@@ -127,12 +127,14 @@ try {
     $tools = $view.Children[0].Children[1].Children[0].Content.Children
     $actions = $view.Children[1].Children[1].Child.Content.Children[1].Children
     $log = $type.GetField('_logBox',$flags).GetValue($window).Document
+    $offlineChecks = 0
     function Test-OfflineButton($button, $label, $expected) {
         if ([System.Windows.Automation.AutomationProperties]::GetName($button) -ne $label) { throw "Unexpected button at $label" }
         $log.Blocks.Clear()
         $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
         $message = [Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text
         if (!$message.Contains($expected)) { throw "Unexpected offline behavior for $label" }
+        $script:offlineChecks++
     }
     Test-OfflineButton $tools[0] 'Read Info [adb]' 'No ADB device'
     Test-OfflineButton $tools[1] 'Read Info [Diag]' 'Scan PORT'
@@ -151,12 +153,30 @@ try {
     $cit.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
     if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('authorized ADB device')) { throw 'Hardware test needs authorized ADB' }
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Qualcomm)
-    foreach ($tool in 'Adb Toolkit','Fastboot Toolkit') {
+    foreach ($tool in 'General','Adb Toolkit','Fastboot Toolkit') {
         $type.GetField('_activeSubTab',$flags).SetValue($window,$tool)
         $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
         $workspace = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
         $ops = $type.GetField('_radioOps',$flags).GetValue($window)
-        if ($tool -eq 'Adb Toolkit') {
+        if ($tool -ne 'Fastboot Toolkit') {
+            foreach ($key in 'efs_backup','efs_restore','efs_verify','adb_dis_upd','adb_en_upd') {
+                if (!$ops.ContainsKey($key)) { throw "Missing $key in $tool" }
+            }
+            foreach ($key in 'efs_backup','efs_restore','adb_dis_upd','adb_en_upd') {
+                $ops[$key].IsChecked = $true
+                $expected = if ($key.StartsWith('efs_')) { 'TWRP recovery' } else { 'authorized ADB' }
+                Test-OfflineButton $workspace.Children[1] 'Start' $expected
+            }
+            $ops['adb_read'].IsChecked = $true
+        }
+        if ($tool -eq 'General') {
+            $ops['diag_read'].IsChecked = $true
+            Test-OfflineButton $workspace.Children[1] 'Start' 'Scan PORT'
+            $ops['diag_menu'].IsChecked = $true
+            Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'
+            $ops['adb_props'].IsChecked = $true
+            Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'
+        } elseif ($tool -eq 'Adb Toolkit') {
             if ($ops.ContainsKey('fb_read') -or !$ops.ContainsKey('adb_reb_side')) { throw 'Wrong ADB actions' }
             Test-OfflineButton $workspace.Children[1] 'Start' 'No ADB device'
             $ops['adb_radio'].IsChecked = $true
@@ -257,7 +277,7 @@ try {
     }
     $type.GetField('_pkgFilterBox',$flags).GetValue($window).Text = 'disabled'
     if ($list.Items.Count -ne 1 -or $list.Items[0] -ne 'org.disabled [DISABLED]') { throw 'Package search mismatch' }
-    Write-Output "Passed $count WPF layout checks, 14 offline button checks, Smart Test and CIT menus, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
+    Write-Output "Passed $count WPF layout checks, $offlineChecks offline button checks, Smart Test and CIT menus, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
 } finally {
     $window.Close()
 }

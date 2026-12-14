@@ -519,6 +519,24 @@ namespace OpenDFT.Tests
             blockDisableUser = false;
             var resDirect = DeviceService.DisableUpdatePackagesWithRunner(fakeAdb);
             Assert(disabledState && !uninstalledState && resDirect[0].Contains("disabled for user 0"), "DisableUpdatePackages disables updater directly when allowed");
+            disabledState = false;
+            bool rejected = false;
+            try
+            {
+                DeviceService.DisableUpdatePackagesWithRunner(args => disabledState && Array.IndexOf(args, "-d") >= 0
+                    ? new ActionResult { Success = false } : fakeAdb(args));
+            }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && disabledState && !uninstalledState, "Updater verification failure never triggers uninstall");
+            disabledState = false;
+            rejected = false;
+            try
+            {
+                DeviceService.DisableUpdatePackagesWithRunner(args => Array.IndexOf(args, "disable-user") >= 0
+                    ? new ActionResult { Success = false, Error = "timeout" } : fakeAdb(args));
+            }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && !uninstalledState, "Updater timeout never triggers uninstall");
         }
 
         private static void TestDiagRepair()

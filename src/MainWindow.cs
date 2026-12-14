@@ -436,7 +436,7 @@ namespace OpenDFT
                 case BrandTab.Xiaomi:
                     return new[] { "Xiaomi Special", "Adb Services", "MediaTek", "Flash EDL", "Service EDL", "Make Root", "Fastboot" };
                 case BrandTab.Qualcomm:
-                    return new[] { "EDL Service", "Diag & QCN", "Adb Toolkit", "Fastboot Toolkit", "Sideload Toolkit" };
+                    return new[] { "General", "Diag & QCN", "EDL Service", "Adb Toolkit", "Fastboot Toolkit", "Sideload Toolkit" };
                 case BrandTab.Huawei:
                     return new[] { "MediaTek", "HiSilicon", "Service EDL" };
                 case BrandTab.OppoRealme:
@@ -528,6 +528,7 @@ namespace OpenDFT
         {
             _updatePortStatus = null;
             _fastbootTable = null;
+            if (_activeBrand == BrandTab.Qualcomm && _activeSubTab == "General") { RenderQualcommGeneral(); return; }
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Xiaomi Special") { RenderXiaomiSpecialWorkspace(); return; }
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Fastboot") { RenderXiaomiFastbootWorkspace(); return; }
             if (_activeBrand == BrandTab.Huawei && _activeSubTab != "Service EDL") { RenderHuaweiWorkspace(); return; }
@@ -1502,6 +1503,9 @@ namespace OpenDFT
                 Tuple.Create("adb_radio", "Read Baseband / Telephony"),
                 Tuple.Create("adb_dis_upd", "Disable Update(adb)"),
                 Tuple.Create("adb_battery", "Battery & Charging Telemetry"),
+                Tuple.Create("efs_backup", "Backup EFS"),
+                Tuple.Create("efs_restore", "Restore EFS"),
+                Tuple.Create("efs_verify", "Verify EFS Backup"),
                 Tuple.Create("adb_drm", "DRM / Widevine Info"),
                 Tuple.Create("adb_shot", "Capture Screenshot (PNG)"),
                 Tuple.Create("adb_logcat", "Logcat Errors (*:E)"),
@@ -1516,7 +1520,7 @@ namespace OpenDFT
                 Tuple.Create("adb_en_upd", "Enable Update(adb)"),
                 Tuple.Create("adb_foreground", "Foreground App")
             }.Where(op => _activeBrand == BrandTab.Xiaomi ||
-                (op.Item1 != "adb_hw_test" && op.Item1 != "adb_en_upd" && op.Item1 != "adb_dis_upd")).ToArray()));
+                (!op.Item1.StartsWith("efs_") && op.Item1 != "adb_hw_test" && op.Item1 != "adb_en_upd" && op.Item1 != "adb_dis_upd")).ToArray()));
 
             var startBtn = CreateDftBlueButton("Start", 29);
             startBtn.Margin = new Thickness(0, 8, 0, 0);
@@ -1542,6 +1546,10 @@ namespace OpenDFT
             {
                 var rb = new RadioButton { Content = ops[i].Item2, GroupName = "ServiceOp", IsChecked = (i == 0), FontSize = 11.5, Foreground = B("#222222"), Margin = new Thickness(4, 4, 4, 4), Cursor = Cursors.Hand };
                 _radioOps[ops[i].Item1] = rb;
+                if (ops[i].Item1 == "efs_backup" || ops[i].Item1 == "efs_restore")
+                    rb.ToolTip = "Requires a compatible TWRP recovery with root ADB.";
+                if (ops[i].Item1 == "efs_verify")
+                    rb.ToolTip = "Check an OpenDFT .ab file and its .binding on this PC. No phone required.";
                 Grid.SetRow(rb, i % rows);
                 Grid.SetColumn(rb, i / rows);
                 grid.Children.Add(rb);
@@ -1947,6 +1955,14 @@ namespace OpenDFT
             switch (selected)
             {
                 case "adb_read": await ReadFullInfoAdbAsync(); break;
+                case "diag_read": await ReadRadioDiagAsync(true); break;
+                case "diag_menu": await OpenSmartTestAsync(); break;
+                case "efs_backup": await RecoveryEfsAsync(false); break;
+                case "efs_restore": await RecoveryEfsAsync(true); break;
+                case "efs_verify": await VerifyEfsBackupAsync(); break;
+                case "qcn_inspect": await InspectBackupAsync(false); break;
+                case "open_backups": ShowBackups(); break;
+                case "adb_props": await ExportDiagnosticSnapshotAsync(); break;
                 case "adb_reb_sys": await RunGuardedAdbAction("adb_reboot_system", "Reboot System"); break;
                 case "adb_reb_fbd": await RunGuardedAdbAction("adb_reboot_fastbootd", "Reboot Fastbootd"); break;
                 case "adb_reb_side": await RunGuardedAdbAction("adb_reboot_sideload", "Reboot Sideload"); break;
@@ -2329,6 +2345,28 @@ namespace OpenDFT
             AppendLogRaw(ColBluePrimary, "Xiaomi OS: " + (version.Length == 0 ? "Unknown" : version));
             await RunGuardedAdbAction(newerHyperOs ? "adb_enable_diag_hyperos_dialer" : "adb_enable_diag_dialer",
                 newerHyperOs ? "Open HyperOS DIAG code" : "Open Xiaomi DIAG code");
+        }
+
+        private async Task VerifyEfsBackupAsync()
+        {
+            if (_isBusy || _isScanning) return;
+            var dialog = new OpenFileDialog { Title = "Verify EFS Backup", Filter = "OpenDFT TWRP EFS (*.ab)|*.ab" };
+            if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
+            if (dialog.ShowDialog(this) != true || _isBusy || _isScanning) return;
+            string source = dialog.FileName;
+            StartOperationRaw("Verify EFS Backup", true);
+            bool success = false;
+            try
+            {
+                long length = await Task.Run(() => TwrpEfs.VerifyBackup(source, () => _service.IsCancelled));
+                if (_service.IsCancelled) throw new OperationCanceledException();
+                AppendLogField("Archive size", length.ToString("N0") + " bytes");
+                AppendLogRaw("#1B8A5A", "SHA-256 matches the local backup receipt. Phone compatibility unchecked.");
+                success = true;
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "Verification cancelled."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Verification failed. " + ex.Message); }
+            finally { EndOperation(!success); }
         }
 
         private async Task RecoveryEfsAsync(bool restore)
