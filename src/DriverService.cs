@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Management;
+using System.Net;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace OpenDFT
@@ -24,6 +26,95 @@ namespace OpenDFT
         public string ClassName { get; set; }
         public string HardwareVids { get; set; }
         public bool HasCatalog { get; set; }
+    }
+
+    internal static class GoogleUsbDriver
+    {
+        internal const string Terms = "https://developer.android.com/studio/run/win-usb";
+        internal const string FileName = "usb_driver_r13-windows.zip";
+        private const string Url = "https://dl.google.com/android/repository/" + FileName;
+        private const long PackageSize = 8682039;
+        private const string PackageHash = "360B01D3DFB6C41621A3A64AE570DFAC2C9A40CCA1B5A1F136AE90D02F5E9E0B";
+        internal static readonly string Folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDFT", "Drivers");
+
+        private static bool Matches(Stream stream, long size, string hash)
+        {
+            if (stream.Length != size) return false;
+            stream.Position = 0;
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").Equals(hash, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static void Verify(Stream stream)
+        {
+            if (!Matches(stream, PackageSize, PackageHash))
+                throw new InvalidDataException("Google USB Driver r13 size or SHA-256 mismatch.");
+        }
+
+        internal static string ImportLocal(string appDir, string folder, Func<bool> cancelled)
+        {
+            string target = Path.Combine(folder, FileName);
+            foreach (string root in new[] { folder, appDir, Path.Combine(appDir, "drivers") })
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (string path in Directory.GetFiles(root, "*" + FileName))
+                {
+                    if (cancelled()) throw new OperationCanceledException();
+                    using (var input = File.OpenRead(path))
+                    {
+                        if (!Matches(input, PackageSize, PackageHash)) continue;
+                        if (string.Equals(path, target, StringComparison.OrdinalIgnoreCase)) return target;
+                        input.Position = 0;
+                        return SaveVerified(input, target, PackageSize, PackageHash, cancelled);
+                    }
+                }
+            }
+            return null;
+        }
+
+        internal static string Download(Func<bool> cancelled)
+        {
+            // The app targets legacy .NET Framework. Use Windows' current TLS policy.
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.SystemDefault;
+            var request = (HttpWebRequest)WebRequest.Create(Url);
+            request.AllowAutoRedirect = false;
+            request.Timeout = request.ReadWriteTimeout = 15000;
+            using (var response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.OK ||
+                    (response.ContentLength >= 0 && response.ContentLength != PackageSize))
+                    throw new InvalidDataException("Unexpected response from Google. Check the official driver page.");
+                using (var input = response.GetResponseStream())
+                    return SaveVerified(input, Path.Combine(Folder, FileName), PackageSize, PackageHash, cancelled);
+            }
+        }
+
+        internal static string SaveVerified(Stream input, string target, long size, string hash, Func<bool> cancelled)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            string partial = target + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (cancelled()) throw new OperationCanceledException();
+                        if (output.Length + read > size) throw new InvalidDataException("Driver ZIP exceeds expected size.");
+                        output.Write(buffer, 0, read);
+                    }
+                    if (!Matches(output, size, hash)) throw new InvalidDataException("Driver ZIP size or SHA-256 mismatch.");
+                }
+                if (cancelled()) throw new OperationCanceledException();
+                if (File.Exists(target)) File.Replace(partial, target, null);
+                else File.Move(partial, target);
+                return target;
+            }
+            finally { if (File.Exists(partial)) File.Delete(partial); }
+        }
     }
 
     public static class DriverService

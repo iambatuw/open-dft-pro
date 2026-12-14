@@ -165,13 +165,23 @@ namespace OpenDFT
             leftStack.Children.Add(CreateTopUtilButton("Screenshot", async () => await CaptureScreenshotAsync()));
             var drvBtn = CreateTopUtilButton("Install Drivers ▾", () => { });
             var drvMenu = new ContextMenu();
+            AddMenuItem(drvMenu, "Google USB Driver (ADB / Fastboot)...", async () => await PrepareGoogleDriverAsync());
+            AddMenuItem(drvMenu, "Open Drivers Folder", () =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(GoogleUsbDriver.Folder);
+                    Process.Start(new ProcessStartInfo(GoogleUsbDriver.Folder) { UseShellExecute = true });
+                }
+                catch (Exception ex) { AppendLog("#D32F2F", "Cannot open drivers folder: " + ex.Message); }
+            });
             AddMenuItem(drvMenu, "Install Driver (.inf / .zip)...", async () => await InstallLocalDriverPackageAsync());
             AddMenuItem(drvMenu, "Install Local SDK / drivers\\ INF", async () => await InstallDetectedLocalDriversAsync());
             AddMenuItem(drvMenu, "Scan USB / Missing Drivers", () => OpenDriverDiagnostics(openDevMgmt: false));
             AddMenuItem(drvMenu, "Open Device Manager (devmgmt.msc)", () => OpenDriverDiagnostics(openDevMgmt: true));
             AddMenuItem(drvMenu, "Official Google USB Driver Page", () =>
             {
-                try { Process.Start(new ProcessStartInfo("https://developer.android.com/studio/run/win-usb") { UseShellExecute = true }); }
+                try { Process.Start(new ProcessStartInfo(GoogleUsbDriver.Terms) { UseShellExecute = true }); }
                 catch (Exception ex) { AppendLog("#D32F2F", "Could not open URL: " + ex.Message); }
             });
             drvBtn.ContextMenu = drvMenu;
@@ -627,8 +637,6 @@ namespace OpenDFT
             repairContent.Children.Add(new TextBlock { Text = "Repair [Diag]", VerticalAlignment = VerticalAlignment.Center });
             var repairButton = new Button { Content = repairContent, Height = 27, Style = StyleBlue, FontSize = 12.25, Padding = new Thickness(6, 1, 6, 1), IsEnabled = false };
 
-            Func<string, bool> isValid15Digits = OutputParsers.IsValidImei;
-
             Action updateRepair = () =>
             {
                 bool legacyMode = qcomModeCombo.SelectedIndex == 1;
@@ -638,12 +646,14 @@ namespace OpenDFT
                 imei1Box.IsEnabled = imei1Chk.IsChecked == true;
                 imei2Box.IsEnabled = !legacyMode && imei2Chk.IsChecked == true;
 
+                var errors = new List<string>();
                 Func<TextBox, TextBlock, CheckBox, Border, bool> updateRow = (box, cnt, chk, bdr) =>
                 {
                     string raw = (box.Text ?? "").Trim();
-                    cnt.Text = raw.Length.ToString();
-                    bool ok = isValid15Digits(raw);
+                    cnt.Text = raw.Length + "/15";
+                    bool ok = OutputParsers.IsValidImei(raw);
                     bool active = chk.IsChecked == true && chk.IsEnabled;
+                    string error = active ? OutputParsers.ImeiInputError(raw) : "";
                     box.Foreground = active ? B("#111111") : B("#9CA3AF");
                     if (!active)
                     {
@@ -651,8 +661,9 @@ namespace OpenDFT
                         bdr.BorderBrush = B("#D1D5DB");
                         cnt.Foreground = B("#9CA3AF");
                     }
-                    else if (raw.Length > 0 && !ok)
+                    else if (error.Length > 0)
                     {
+                        errors.Add((box == imei1Box ? "IMEI 1: " : "IMEI 2: ") + error);
                         bdr.Background = Brushes.White;
                         bdr.BorderBrush = B("#D32F2F");
                         cnt.Foreground = B("#B91C1C");
@@ -681,9 +692,7 @@ namespace OpenDFT
                 repairButton.IsEnabled = ready;
                 wrenchIcon.Fill = ready ? Brushes.White : B("#888888");
 
-                bool incomplete = (!row1Valid && imei1Box.Text.Length > 0) || (!row2Valid && imei2Box.Text.Length > 0);
-                imeiHint.Text = incomplete ? "Check the 15 digits and checksum." :
-                    duplicate && row1Valid ? "The two IMEIs must differ." : "";
+                imeiHint.Text = duplicate && row1Valid ? "The two IMEIs must differ." : string.Join(Environment.NewLine, errors);
                 imeiHint.Visibility = imeiHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             };
 
@@ -1721,7 +1730,7 @@ namespace OpenDFT
             inner.Children.Add(ph);
             inner.Children.Add(tb);
 
-            var cnt = new TextBlock { Text = "0", Foreground = B("#9CA3AF"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
+            var cnt = new TextBlock { Text = "0/15", Foreground = B("#9CA3AF"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
             Grid.SetColumn(cnt, 1);
             inner.Children.Add(cnt);
 
@@ -3342,6 +3351,43 @@ namespace OpenDFT
             await InstallInfFilesAsync(found);
         }
 
+        private async Task PrepareGoogleDriverAsync()
+        {
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
+            StartOperationRaw("Checking Google USB Driver r13 (ADB / Fastboot)...");
+            string path = null;
+            try
+            {
+                path = await Task.Run(() => GoogleUsbDriver.ImportLocal(AppDomain.CurrentDomain.BaseDirectory,
+                    GoogleUsbDriver.Folder, () => _service.IsCancelled));
+                if (_service.IsCancelled) return;
+                if (path == null)
+                {
+                    var choice = MessageBox.Show(this,
+                        "Download Google USB Driver r13 (8.3 MB) from dl.google.com?\n\n" +
+                        "Review the Android SDK License Agreement on the official Google USB Driver page:\n" +
+                        GoogleUsbDriver.Terms + "\n\nYes: I agree to the license and want to download.\n" +
+                        "No: Open the terms without downloading.\nCancel: Stop.\n\nInstallation requires separate approval.",
+                        "Google USB Driver", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+                    if (choice != MessageBoxResult.Yes)
+                    {
+                        _service.CancelCurrentOperation();
+                        if (choice == MessageBoxResult.No)
+                            Process.Start(new ProcessStartInfo(GoogleUsbDriver.Terms) { UseShellExecute = true });
+                        return;
+                    }
+                    AppendLogField("Downloading", "Google USB Driver r13");
+                    path = await Task.Run(() => GoogleUsbDriver.Download(() => _service.IsCancelled));
+                }
+                if (_service.IsCancelled) return;
+                AppendLogField("Verified driver (SHA-256)", path);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { AppendLog("#D32F2F", "Google USB Driver: " + ex.Message); return; }
+            finally { EndOperation(path == null); }
+            await InstallDriverPackageAsync(path, true);
+        }
+
         private async Task InstallLocalDriverPackageAsync()
         {
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
@@ -3352,26 +3398,39 @@ namespace OpenDFT
             };
             if (!string.IsNullOrEmpty(_lastDriverDir) && Directory.Exists(_lastDriverDir))
                 dlg.InitialDirectory = _lastDriverDir;
+            else if (Directory.Exists(GoogleUsbDriver.Folder))
+                dlg.InitialDirectory = GoogleUsbDriver.Folder;
             if (dlg.ShowDialog(this) != true) return;
             _lastDriverDir = Path.GetDirectoryName(dlg.FileName);
+            await InstallDriverPackageAsync(dlg.FileName, false);
+        }
+
+        private async Task InstallDriverPackageAsync(string packagePath, bool verifyGoogle)
+        {
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
 
             string tempExtractDir = null;
             try
             {
                 List<string> infs;
-                if (string.Equals(Path.GetExtension(dlg.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(Path.GetExtension(packagePath), ".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    string archivePath = dlg.FileName;
                     string scratch = Path.Combine(Path.GetTempPath(), "OpenDFT_Driver_" + Guid.NewGuid().ToString("N"));
                     if (Directory.Exists(scratch)) throw new IOException("Temporary folder already exists.");
                     tempExtractDir = Directory.CreateDirectory(scratch).FullName;
-                    StartOperationRaw("Extracting driver archive: " + Path.GetFileName(archivePath));
+                    StartOperationRaw("Extracting driver archive: " + Path.GetFileName(packagePath));
                     bool extracted = false;
                     try
                     {
-                        infs = await Task.Run(() => DriverService.ExtractDriverZipSafely(archivePath,
-                            Path.Combine(tempExtractDir, "package"), () => _service.IsCancelled));
+                        infs = await Task.Run(() =>
+                        {
+                            using (var locked = File.OpenRead(packagePath))
+                            {
+                                if (verifyGoogle) GoogleUsbDriver.Verify(locked);
+                                return DriverService.ExtractDriverZipSafely(packagePath,
+                                    Path.Combine(tempExtractDir, "package"), () => _service.IsCancelled);
+                            }
+                        });
                         if (_service.IsCancelled) return;
                         extracted = true;
                     }
@@ -3380,7 +3439,7 @@ namespace OpenDFT
                 }
                 else
                 {
-                    infs = new List<string> { dlg.FileName };
+                    infs = new List<string> { packagePath };
                 }
                 await InstallInfFilesAsync(infs);
             }

@@ -143,6 +143,16 @@ namespace OpenDFT
             return s.Length >= 14 ? s : null;
         }
 
+        internal static string ImeiInputError(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            if (value.Any(c => c < '0' || c > '9')) return "Use digits only.";
+            if (value.Length < 15) return "";
+            if (value.Length > 15) return "Expected 15 digits.";
+            if (value.All(c => c == '0')) return "All zeros are invalid.";
+            return IsValidImei(value) ? "" : "Invalid check digit.";
+        }
+
         public static bool IsValidImei(string value)
         {
             if (string.IsNullOrEmpty(value) || value.Length != 15 || value.Any(c => c < '0' || c > '9') || value.All(c => c == '0')) return false;

@@ -341,6 +341,12 @@ namespace OpenDFT.Tests
             Assert(OutputParsers.ParseBinderParcelString(sampleParcel) == "861234567890123", "ParseBinderParcelString decodes 15-digit IMEI");
             Assert(OutputParsers.ParseBinderParcelString("Result: Parcel(00000000 SecurityException: requires READ_PRIVILEGED_PHONE_STATE)") == null, "ParseBinderParcelString handles SecurityException");
             Assert(OutputParsers.IsValidImei("490154203237518") && !OutputParsers.IsValidImei("490154203237519") && !OutputParsers.IsValidImei("00000000000000"), "IMEI checksum validation rejects corrupt identifiers");
+            Assert(OutputParsers.ImeiInputError("111111111111111") == "Invalid check digit." &&
+                OutputParsers.ImeiInputError("122222222222222") == "Invalid check digit.", "Both 15-digit test entries fail the check digit");
+            Assert(OutputParsers.ImeiInputError("1234") == "" && !OutputParsers.IsValidImei("1234") &&
+                OutputParsers.ImeiInputError("490154203237518") == "", "Incomplete IMEI remains blocked without an error while typing");
+            Assert(OutputParsers.ImeiInputError("000000000000000") == "All zeros are invalid." &&
+                OutputParsers.ImeiInputError("123a") == "Use digits only.", "IMEI field distinguishes empty identifiers and non-digits");
 
             Assert(DiagPortProbe.Crc16(System.Text.Encoding.ASCII.GetBytes("123456789")) == 0x906E, "Qualcomm DIAG uses CRC-16/X25");
             var diagFrame = DiagPortProbe.Encode(new byte[] { 0x00, 0x7d, 0x7e, 0x42 });
@@ -523,12 +529,64 @@ namespace OpenDFT.Tests
                 "Inaccessible boot layout stays unknown");
         }
 
+        private static void TestDriverCache(string dir)
+        {
+            string folder = Path.Combine(dir, "Drivers");
+            string target = Path.Combine(folder, GoogleUsbDriver.FileName);
+            const string hash = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+            Func<string, Stream> sample = s => new MemoryStream(System.Text.Encoding.ASCII.GetBytes(s));
+            using (var input = sample("abc"))
+                GoogleUsbDriver.SaveVerified(input, target, 3, hash, () => false);
+            Assert(File.ReadAllText(target) == "abc", "Driver cache publishes verified bytes");
+            foreach (string content in new[] { "ab", "abd", "abcd" })
+            {
+                bool rejected = false;
+                try
+                {
+                    using (var input = sample(content))
+                        GoogleUsbDriver.SaveVerified(input, target, 3, hash, () => false);
+                }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected && File.ReadAllText(target) == "abc" && Directory.GetFiles(folder, "*.part").Length == 0,
+                    "Driver cache preserves previous file after invalid input of length " + content.Length);
+            }
+            bool stopped = false;
+            try
+            {
+                using (var input = sample("abc"))
+                    GoogleUsbDriver.SaveVerified(input, target, 3, hash, () => true);
+            }
+            catch (OperationCanceledException) { stopped = true; }
+            Assert(stopped && Directory.GetFiles(folder, "*.part").Length == 0, "Cancelled driver cache write removes temporary data");
+            File.WriteAllText(Path.Combine(dir, "1-4 " + GoogleUsbDriver.FileName), "invalid");
+            Assert(GoogleUsbDriver.ImportLocal(dir, folder, () => false) == null, "Reject unverified cached and prefixed driver ZIPs");
+            File.WriteAllText(target, "old");
+            using (var input = sample("abc"))
+                GoogleUsbDriver.SaveVerified(input, target, 3, hash, () => false);
+            Assert(File.ReadAllText(target) == "abc", "Verified download replaces stale cache");
+
+            string localPackage = Environment.GetEnvironmentVariable("OPENDFT_TEST_DRIVER_DIR");
+            if (string.IsNullOrWhiteSpace(localPackage)) return;
+            string imported = GoogleUsbDriver.ImportLocal(localPackage, folder, () => false);
+            Assert(imported == target && GoogleUsbDriver.ImportLocal(dir, folder, () => false) == target,
+                "Google USB r13 imports and reopens from cache offline");
+            using (var locked = File.OpenRead(target))
+            {
+                GoogleUsbDriver.Verify(locked);
+                var infs = DriverService.ExtractDriverZipSafely(target, Path.Combine(dir, "google"));
+                var metadata = DriverService.ParseInfMetadata(infs[0]);
+                Assert(infs.Count == 1 && metadata.HardwareVids == "VID_18D1" && metadata.HasCatalog,
+                    "Google USB r13 verifies and extracts a Google INF with catalog");
+            }
+        }
+
         private static void TestDriverService()
         {
             string dir = Path.Combine(Path.GetTempPath(), "opendft-drv-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try
             {
+                TestDriverCache(dir);
                 string srcDir = Path.Combine(dir, "src");
                 Directory.CreateDirectory(srcDir);
                 string table0 = Path.Combine(dir, "rawprogram0.xml");
