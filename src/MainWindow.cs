@@ -727,7 +727,7 @@ namespace OpenDFT
             var g1 = CreateTwoColumnBlueGrid();
             AddGridBtn(g1, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync(), "\uE946");
             AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(requireDiag: true), "\uE946");
-            AddGridBtn(g1, 1, 0, "Enable Diag", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"), "\uE7E8");
+            AddSmartTestButton(g1);
             AddGridBtn(g1, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
             var noRootMenu = new ContextMenu();
             var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root)  ▾", () => noRootMenu.IsOpen = true, "\uE7E8");
@@ -735,6 +735,7 @@ namespace OpenDFT
             noRootMenu.PlacementTarget = noRootDiag;
             noRootMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             AddMenuItem(noRootMenu, "Hardware Test (CIT)", async () => await OpenHardwareTestAsync());
+            AddMenuItem(noRootMenu, "Smart Test Config", async () => await OpenSmartTestAsync());
             AddMenuItem(noRootMenu, "Auto (MIUI / HyperOS)", async () => await EnableXiaomiDiagNoRootAsync());
             AddMenuItem(noRootMenu, "Install local MiDiag APK...", async () => await InstallLocalMiDiagAsync());
             AddMenuItem(noRootMenu, "Open *#*#717717#*#*", async () => await RunGuardedAdbAction("adb_enable_diag_dialer", "Open Xiaomi DIAG dialer"));
@@ -1267,7 +1268,7 @@ namespace OpenDFT
                 var tools = CreateTwoColumnBlueGrid();
                 AddGridBtn(tools, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync(), "\uE946");
                 AddGridBtn(tools, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(true), "\uE946");
-                AddGridBtn(tools, 1, 0, "Enable Diag", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"), "\uE7E8");
+                AddSmartTestButton(tools);
                 AddGridBtn(tools, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
                 AddGridBtn(tools, 2, 0, "Hardware Test (Xiaomi)", async () => await OpenHardwareTestAsync(), "\uE90F");
                 AddGridBtn(tools, 2, 1, "Scan PORT", async () => await RefreshAllConnectionsAsync(false), "\uE721");

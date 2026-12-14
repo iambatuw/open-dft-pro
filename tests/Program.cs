@@ -23,8 +23,52 @@ namespace OpenDFT.Tests
             }
         }
 
+        private static void TestSmartTestLauncher()
+        {
+            const string launcher = "1 activities found:\r\n  Activity #0:\r\n    priority=0\r\n    ActivityInfo:\r\n" +
+                "      name=org.example.SmartTestConfigActivity\r\n      packageName=org.example\r\n" +
+                "      enabled=true exported=true directBootAware=false\r\n      ApplicationInfo:\r\n      name=org.example.App\r\n";
+            const string target = "org.example/org.example.SmartTestConfigActivity";
+            Assert(OutputParsers.SmartTestLauncher(launcher) == target, "System launcher matches exact Smart Test class");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("org.example.SmartTestConfigActivity", ".SmartTestConfigActivity")) == target, "Relative launcher names are expanded");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("SmartTestConfigActivity", "Other").Replace("enabled=true", "nonLocalizedLabel=Smart Test Config icon=0x0\r\n      enabled=true")) == "org.example/org.example.Other", "Exact activity label identifies launcher");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("exported=true", "exported=false")) == null, "Private activity rejected");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("enabled=true", "enabled=false")) == null, "Disabled activity rejected");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("ApplicationInfo:", "permission=org.example.PRIVATE\r\n      ApplicationInfo:")) == null, "Permission protected activity rejected");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("org.example", "org.example;foo")) == null, "Invalid component characters rejected");
+            Assert(OutputParsers.SmartTestLauncher(launcher.Replace("SmartTestConfigActivity", "SmartTestConfigActivityFake")) == null, "Partial class match rejected");
+            bool refused = false;
+            try { OutputParsers.SmartTestLauncher(launcher + launcher.Replace("org.example", "org.second")); }
+            catch (InvalidDataException) { refused = true; }
+            Assert(refused, "Ambiguous launchers rejected");
+            string list = launcher;
+            string current = "org.example/.SmartTestConfigActivity";
+            int calls = 0;
+            Func<string, ActionResult> shell = command =>
+            {
+                calls++;
+                var result = new ActionResult { Success = true };
+                if (command.StartsWith("cmd package query-activities --query-flags 1048576 ") && command.Contains("category.LAUNCHER")) result.Stdout = list;
+                else if (command.StartsWith("am start -W ") && command.EndsWith(" -n " + target)) result.Stdout = "Status: ok";
+                else if (command == "dumpsys activity activities") result.Stdout = "topResumedActivity=ActivityRecord{abc u0 " + current + " t5}";
+                else throw new Exception("Unexpected launch route");
+                return result;
+            };
+            Assert(DeviceService.OpenSmartTest(shell) == target && calls == 3, "Explicit public launcher and foreground confirmation");
+            current = "org.example/.Home";
+            refused = false;
+            try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
+            Assert(refused, "Redirect within the same package is not success");
+            list = "No activities found";
+            calls = 0;
+            refused = false;
+            try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
+            Assert(refused && calls == 1, "No launcher never opens About phone or another fallback");
+        }
+
         private static void Main()
         {
+            TestSmartTestLauncher();
             // SafetyGuard tests
             Assert(SafetyGuard.SanitizeSerial("A51FB9C9") == "A51FB9C9", "SanitizeSerial valid");
 

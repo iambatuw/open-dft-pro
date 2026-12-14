@@ -144,9 +144,10 @@ namespace OpenDFT
                 {
                     var result = await Task.Run(() => _service.ReadRawShellDiagnostic(serial, command));
                     if (_service.IsCancelled) return;
-                    string app = result.Success ? OutputParsers.ForegroundPackage(result.Stdout) : null;
+                    string app = result.Success ? OutputParsers.ForegroundComponent(result.Stdout) : null;
                     if (app == null) continue;
-                    AppendLogField("Package", app);
+                    AppendLogField("Package", app.Split('/')[0]);
+                    AppendLogField("Activity", app.Split('/')[1]);
                     complete = true;
                     return;
                 }
@@ -154,6 +155,42 @@ namespace OpenDFT
             }
             catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             finally { EndOperation(!complete); }
+        }
+
+        private void AddSmartTestButton(Grid grid)
+        {
+            var button = AddGridBtn(grid, 1, 0, "Enable Diag", async () => await OpenSmartTestAsync(), "\uE7E8");
+            button.ToolTip = "Open Smart Test Config. Right-click for the existing root option.";
+            var menu = new ContextMenu();
+            AddMenuItem(menu, "Smart Test Config", async () => await OpenSmartTestAsync());
+            AddMenuItem(menu, "Enable Diag (Root)", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
+            button.ContextMenu = menu;
+        }
+
+        private async Task OpenSmartTestAsync()
+        {
+            string serial = SelectedAdbSerial();
+            if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device while idle."); return; }
+            StartOperationRaw("Smart Test Config", true);
+            _adbCombo.IsEnabled = _rightWorkspace.IsEnabled = false;
+            bool complete = false;
+            try
+            {
+                var component = await Task.Run(() => DeviceService.OpenSmartTest(command =>
+                {
+                    if (_service.IsCancelled) throw new OperationCanceledException();
+                    return _service.ReadRawShellDiagnostic(serial, command, 15000);
+                }));
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
+                AppendLogField("Foreground", component);
+                complete = true;
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            finally
+            {
+                _adbCombo.IsEnabled = _rightWorkspace.IsEnabled = true;
+                EndOperation(!complete);
+            }
         }
 
         private async Task OpenHardwareTestAsync()
@@ -173,16 +210,8 @@ namespace OpenDFT
                     opened = OutputParsers.ActivityOpened(test);
                 }
                 if (_service.IsCancelled || !HasAndroid(serial)) return;
-                if (!opened)
-                {
-                    var settings = await Task.Run(() => _service.ReadRawShellDiagnostic(serial,
-                        "am start -W -a android.settings.DEVICE_INFO_SETTINGS"));
-                    opened = OutputParsers.ActivityOpened(settings);
-                    if (!opened) throw new IOException("Open About phone manually to access hardware tests.");
-                    AppendLogField("About phone", "Tap Kernel version repeatedly to open hardware tests.");
-                }
-                else AppendLogField("Hardware Test", "Opened");
-                AppendLogRaw("#444444", "If available, select Smart Test Config on the phone. Use Scan PORT to refresh.");
+                if (!opened) throw new IOException("Xiaomi CIT has no available launcher on this device.");
+                AppendLogField("Hardware Test", "Opened");
             }
             catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             finally { EndOperation(!opened); }

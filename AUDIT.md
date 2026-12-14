@@ -5,12 +5,13 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | Görünüm / işlem | Mevcut uygulama | Canlı cihazla doğrulama |
 | --- | --- | --- |
 | `Read Info [adb]` | `getprop`, pil, depolama ve diğer ADB okumalarını özetler | Gerekli |
-| `Hardware Test (CIT)` | Sistem paketi için normal uygulama girişini dener, kullanılamıyorsa Android'in Telefon hakkında ekranını ister. Portun görünmesi ayrıca kontrol edilir. | Xiaomi 14 Pro ve Smart Test Config menüsü doğrulanmadı. |
+| `Hardware Test (CIT)` | Xiaomi sistem paketinin normal uygulama girişini dener. Başka bir ekrana yönlendirme yapılmaz. | Fiziksel cihazda doğrulanmadı. |
+| Xiaomi ve Qualcomm `Enable Diag` | Android [sistem uygulaması filtresi](https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_SYSTEM_ONLY) ile başlatıcı girişlerini sorgular. Smart Test Config için tam sınıf veya açık etiket eşleşmesi ve ön plan doğrulaması ister. | Sentetik ADB yanıtlarıyla test edildi. Xiaomi 14 Pro'da uygun bir giriş bulunduğu ya da başka bir servis aracının bu yöntemi kullandığı doğrulanmadı. |
 | `EDL Service` | Windows 9008 aygıtlarını listeler ve yerel XML dosyalarından aranabilir bölüm tablosu oluşturur. | Çoklu XML, LUN ve hatalı dosya örnekleriyle test edildi. EDL bellek erişimi uygulanmadı. |
 | `Fastboot Toolkit` | [Fastboot ve fastbootd](https://source.android.com/docs/core/architecture/bootloader/fastbootd) yanıtları ayrıştırılır. Bölüm ve slot bilgileri ayrı gösterilir. | Örnek çıktı, hata ve eksik alan senaryoları çevrimdışı test edildi. |
 | `Sideload Toolkit` | [ADB sideload](https://android.googlesource.com/platform/packages/modules/adb/+/ef5ecc5ae3b084748ee82fa322a23239e864cba8/docs/user/adb.1.md) durumunu denetler. [OTA paket bilgileri](https://source.android.com/docs/core/ota/tools) yerel ZIP dosyasından okunur. | Sentetik paketlerle başlık ve alan ayrıştırma test edildi. Cihaza paket gönderilmedi. |
 | `Read Info [Diag]` | Qualcomm COM portuna DIAG sürüm isteği gönderir; ADB varsa radyo özetini ayrıca okur | Gerekli; tam DIAG NV okuması değildir |
-| `Enable Diag` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister | Gerekli; üretici USB yapılandırması izin vermeyebilir |
+| `Enable Diag (Root)` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister. İlk seçenek Xiaomi ve Qualcomm'da sağ tıklama menüsündedir. | Üretici USB yapılandırması izin vermeyebilir. |
 | `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |
 | `Disable Update(adb)` / `Enable Update(adb)` | Yalnızca `com.android.updater` paketini kullanıcı 0 için kapatır/açar; paket durumunu ikinci ADB sorgusuyla doğrular | Gerekli; üretici sürümüne göre paket adı değişebilir |
 | `QCN Tool` | Numaralı NV kayıtlarını seçilen abonelik ve ID aralığında tarar. Geri yüklemede önce okunabilen hedef kayıtları yedekler, sonra sırayla yazar ve geri okur. Bileşik dosyanın yapısını içerikleri göstermeden özetler. | Simüle modem ve dosya testleri geçti. Gerçek cihazdan alınmış EFS içeren QCN örneği yapısal olarak incelendi. `WRITE QCN` bu örnekteki EFS içeriğini geri yükleyemez. |
@@ -31,7 +32,7 @@ Kilitli bootloader için genel bir “temp unlock” Fastboot komutu yoktur. [Xi
 
 ## DIAG APK ve NV/QCN
 
-`Enable Diag(No Root)` ana tıklaması yerel APK kurulum akışını başlatır. Kullanıcının telefonda uygulamayı açması gerekir. APK otomatik indirilmez veya otomatik başlatılmaz.
+`Enable Diag(No Root)` menüsündeki yerel APK kurulumunu kullanıcı seçer. APK otomatik indirilmez veya otomatik başlatılmaz.
 
 [QFenix DIAG uygulamasındaki](https://github.com/lukejenkins/qfenix/blob/master/diag.c) paket alanları standart ve indeksli NV okuma/yazma protokolü için incelendi. Açık kaynak uygulamanın SIM 1 için indeks 1 kullanması dikkate alındı; OpenDFT SIM 2 için indeks 2 gönderir. Modem izin hatalarında işlem durur. Geri okuma yapılır. Otomatik erişim açma veya EFS silme uygulanmaz.
 

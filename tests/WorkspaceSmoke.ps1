@@ -65,6 +65,8 @@ try {
     }
     Test-OfflineButton $tools[0] 'Read Info [adb]' 'No ADB device'
     Test-OfflineButton $tools[1] 'Read Info [Diag]' 'Scan PORT'
+    Test-OfflineButton $tools[2] 'Enable Diag' 'authorized ADB device'
+    if ($tools[2].ContextMenu.Items[0].Header -ne 'Smart Test Config') { throw 'Direct Smart Test entry missing' }
     Test-OfflineButton $actions[0] 'READ QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[2] 'WRITE QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[3] 'Compare with phone' 'Diagnostics COM port'
@@ -184,7 +186,7 @@ try {
     }
     $type.GetField('_pkgFilterBox',$flags).GetValue($window).Text = 'disabled'
     if ($list.Items.Count -ne 1 -or $list.Items[0] -ne 'org.disabled [DISABLED]') { throw 'Package search mismatch' }
-    Write-Output "Passed $count WPF layout checks, 13 offline button checks, CIT menu, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
+    Write-Output "Passed $count WPF layout checks, 14 offline button checks, Smart Test and CIT menus, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
 } finally {
     $window.Close()
 }

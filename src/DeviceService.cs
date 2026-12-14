@@ -463,6 +463,25 @@ namespace OpenDFT
             return RunProcess(_adbPath, new[] { "-s", s, "shell", shellCmd }, timeoutMs);
         }
 
+        internal static string OpenSmartTest(Func<string, ActionResult> shell)
+        {
+            const string launcher = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
+            // MATCH_SYSTEM_ONLY. Do not attempt private activities or change USB settings.
+            var query = shell("cmd package query-activities --query-flags 1048576 --user current " + launcher);
+            if (!query.Success || string.IsNullOrWhiteSpace(query.Stdout) ||
+                Regex.IsMatch(query.Stdout, @"(?m)^(?:Error:|Exception|Unknown command)"))
+                throw new IOException("Cannot read the system launcher list.");
+            var component = OutputParsers.SmartTestLauncher(query.Stdout);
+            if (component == null)
+                throw new IOException("No public Smart Test Config shortcut identified. No screen opened.");
+            var start = shell("am start -W --user current " + launcher + " -n " + component);
+            if (!OutputParsers.ActivityOpened(start)) throw new IOException("Android did not confirm the launch.");
+            var foreground = shell("dumpsys activity activities");
+            if (!foreground.Success || OutputParsers.ForegroundComponent(foreground.Stdout) != component)
+                throw new IOException("Smart Test Config could not be verified in the foreground.");
+            return component;
+        }
+
         public List<PackageInfo> ListPackages(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);

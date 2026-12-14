@@ -387,12 +387,44 @@ namespace OpenDFT
 
         internal static string ForegroundPackage(string output)
         {
+            var component = ForegroundComponent(output);
+            return component == null ? null : component.Split('/')[0];
+        }
+
+        internal static string ForegroundComponent(string output)
+        {
             foreach (string line in (output ?? "").Split('\n'))
             {
-                var m = Regex.Match(line, @"^\s*(?:mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp)\s*[:=].*?\s([a-zA-Z0-9_.]+)/[\w.$]+");
-                if (m.Success) return m.Groups[1].Value;
+                var m = Regex.Match(line, @"^\s*(?:mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp)\s*[:=].*?\s([a-zA-Z0-9_.]+)/([a-zA-Z0-9_.$]+)");
+                if (!m.Success) continue;
+                string package = m.Groups[1].Value, activity = m.Groups[2].Value;
+                return package + "/" + (activity.StartsWith(".") ? package + activity : activity);
             }
             return null;
+        }
+
+        // Only exported MAIN/LAUNCHER entries from the system-only package query.
+        internal static string SmartTestLauncher(string output)
+        {
+            var targets = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var record in Regex.Split(output ?? "", @"(?m)^[ \t]*Activity #\d+:[ \t]*\r?$").Skip(1))
+            {
+                var info = Regex.Split(record, @"(?m)^[ \t]*ActivityInfo:[ \t]*\r?$");
+                if (info.Length != 2) continue;
+                string activity = Regex.Split(info[1], @"(?m)^[ \t]*ApplicationInfo:")[0];
+                if (!Regex.IsMatch(activity, @"(?m)^[ \t]*enabled=true[ \t]+exported=true\b") ||
+                    Regex.IsMatch(activity, @"(?m)^[ \t]*permission=\S+")) continue;
+                var package = Regex.Match(activity, @"(?m)^[ \t]*packageName=([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)[ \t]*\r?$").Groups[1].Value;
+                var name = Regex.Match(activity, @"(?m)^[ \t]*name=([A-Za-z0-9_.]+)[ \t]*\r?$").Groups[1].Value;
+                if (package.Length == 0 || name.Length == 0 || !Regex.IsMatch(package, @"^[A-Za-z0-9_.]+$")) continue;
+                if (name.StartsWith(".")) name = package + name;
+                if (!name.StartsWith(package + ".", StringComparison.Ordinal)) continue;
+                bool exactClass = Regex.IsMatch(name, @"\.SmartTestConfig(?:Activity)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                bool exactLabel = Regex.IsMatch(activity, @"\bnonLocalizedLabel=Smart Test Config(?:[ \t]+icon=|[ \t]*\r?$)", RegexOptions.Multiline);
+                if (exactClass || exactLabel) targets.Add(package + "/" + name);
+            }
+            if (targets.Count > 1) throw new InvalidDataException("More than one Smart Test Config launcher. No screen opened.");
+            return targets.SingleOrDefault();
         }
 
         internal static bool ActivityOpened(ActionResult result)
