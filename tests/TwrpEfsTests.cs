@@ -20,13 +20,14 @@ namespace OpenDFT.Tests
             return bytes;
         }
 
-        static byte[] Archive(byte marker, int size = 4096)
+        static byte[] Archive(byte marker, int size = 4096, bool nvram = false)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
-                writer.Write(Header("twstreamheader", 40, b => { b[24] = 2; b[32] = 3; }));
-                foreach (var member in new[] { "efs1", "efs2" })
+                var members = nvram ? new[] { "nvram" } : new[] { "efs1", "efs2" };
+                writer.Write(Header("twstreamheader", 40, b => { b[24] = (byte)members.Length; b[32] = 3; }));
+                foreach (var member in members)
                 {
                     writer.Write(Header("twimage", 40, b =>
                     {
@@ -65,6 +66,12 @@ namespace OpenDFT.Tests
 
         public static void Run(Action<bool, string> check)
         {
+            const string nvTable = "/nvram emmc /dev/block/bootdevice/by-name/nvram flags=display=NVRAM;backup=1";
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab, "test", true)), "NVRAM cannot fall back to EFS");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("backup=1", "backup=0"), "test", true)), "NVRAM requires recovery backup permission");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("by-name/nvram", "by-name/userdata"), "test", true)), "NVRAM rejects mismatched partition");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n" + nvTable, "test", true)), "NVRAM rejects ambiguous definitions");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n/data ext4 /dev/block/foo flags=subpartitionof=/nvram", "test", true)), "NVRAM rejects extra image groups");
             check(TwrpEfs.Crc(Encoding.ASCII.GetBytes("123456789")) == 0xcbf43926, "TWRP CRC32 reference vector");
             check(Reject(() => TwrpEfs.ParseProfile("/data ext4 /dev/testing/a flags=backup=1","test")), "EFS requires a declared recovery group");
             check(Reject(() => TwrpEfs.ParseProfile(Fstab.Split('\n')[0],"test")), "Missing second EFS image rejected");
@@ -90,7 +97,7 @@ namespace OpenDFT.Tests
                         else if (args[3].Contains("ro.twrp.version")) ok.Stdout = "3.7.0";
                         else if (args[3].Contains("ro.boot.serialno")) ok.Stdout = hardware;
                         else if (args[3].Contains("ro.product.device")) ok.Stdout = "test";
-                        else if (args[3].Contains("fstab")) ok.Stdout = Fstab;
+                        else if (args[3].Contains("fstab")) ok.Stdout = Fstab + "\n" + nvTable;
                         else throw new Exception("Unknown probe");
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "efs1")
@@ -98,6 +105,8 @@ namespace OpenDFT.Tests
                         File.WriteAllBytes(args[4], device);
                         if (swapDuringBackup) hardware = "TEST-HW2";
                     }
+                    else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "nvram")
+                        File.WriteAllBytes(args[4], Archive(7, 4096, true));
                     else if (args[2] == "restore")
                     {
                         restores++;
@@ -107,8 +116,20 @@ namespace OpenDFT.Tests
                     return ok;
                 }, () => stop);
                 check(Reject(() => recovery.Probe()), "Non-root recovery rejected");
+                check(Reject(() => recovery.Probe(true)), "NVRAM requires a root recovery");
                 uid = "0";
                 var profile = recovery.Probe();
+                var nv = recovery.Probe(true);
+                string nvPath = Path.Combine(folder, "nvram.ab");
+                check(recovery.Backup(nv, nvPath).StartsWith("nvram=4096/") &&
+                    TwrpEfs.VerifyBackup(nvPath, () => false, true) == new FileInfo(nvPath).Length,
+                    "NVRAM image and offline receipt verified");
+                check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false)) &&
+                    Reject(() => recovery.Restore(profile, nvPath, folder, s => {})) &&
+                    Reject(() => recovery.Restore(nv, nvPath, folder, s => {})) && restores == 0,
+                    "NVRAM cannot be used by EFS verify or restore");
+                using (var file = File.OpenWrite(nvPath)) { file.Position = 1024; file.WriteByte(1); }
+                check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false, true)), "NVRAM receipt detects changed bytes");
                 check(TwrpEfs.Inspect(new MemoryStream(Archive(5, 1048576)), profile).Contains("efs2=1048576/"),
                     "Multiple TWRP data blocks per image with final padding");
                 string path = Path.Combine(folder, "backup.ab");

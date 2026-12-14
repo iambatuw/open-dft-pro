@@ -119,6 +119,16 @@ namespace OpenDFT
             Tuple.Create("RedMagic Diag Code", new[] { "*#7678#" })
         };
 
+        internal static List<DeviceModelSpec> MediaTekModels(bool xiaomi, string search)
+        {
+            return FilterModels(xiaomi ? "Xiaomi" : null, search)
+                .Where(m => m.ModelCode != "AUTO" && m.Chipset.IndexOf("Snapdragon", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (m.Chipset.IndexOf("MediaTek", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     m.Chipset.IndexOf("Dimensity", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     m.Chipset.IndexOf("Helio", StringComparison.OrdinalIgnoreCase) >= 0))
+                .ToList();
+        }
+
         public static List<DeviceModelSpec> FilterModels(string brandFilter, string searchText)
         {
             IEnumerable<DeviceModelSpec> q = Models;

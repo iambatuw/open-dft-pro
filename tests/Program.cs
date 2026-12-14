@@ -407,6 +407,15 @@ namespace OpenDFT.Tests
             TestBootReports();
             TestRootObservations();
             TestDriverService();
+            var lake = DeviceDatabase.MediaTekModels(true, "14c");
+            Assert(lake.Exists(m => m.Codename == "lake") &&
+                DeviceDatabase.MediaTekModels(true, "POCO C75").Exists(m => m.Codename == "lake") &&
+                DeviceDatabase.MediaTekModels(true, "LAKE").Exists(m => m.Codename == "lake"),
+                "MediaTek model search matches aliases and codenames");
+            Assert(!DeviceDatabase.MediaTekModels(true, "").Exists(m => m.Brand != "Xiaomi" || m.ModelCode == "AUTO") &&
+                DeviceDatabase.MediaTekModels(false, "").Exists(m => m.Brand == "Samsung") &&
+                DeviceDatabase.MediaTekModels(false, "no_match_999").Count == 0,
+                "MediaTek search scopes brands and excludes duplicate Auto");
             QcnFileTests.Run(Assert);
             TwrpEfsTests.Run(Assert);
             TestDiagRepair();

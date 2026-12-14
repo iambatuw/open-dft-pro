@@ -105,6 +105,23 @@ try {
                 }
             } else {
                 Test-WorkspaceLayout "$brand / $name"
+                if ($brand -eq 'MediaTek' -and $name -eq 'Services') {
+                    $workspace = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+                    $row = $workspace.Children[0].Content.Children[1]
+                    $search = $row.Children[1]
+                    $models = $row.Children[2]
+                    $ops = $type.GetField('_radioOps',$flags).GetValue($window)
+                    $search.Text = '14c'
+                    if ($models.SelectedItem.Codename -ne 'lake' -or !$ops['adb_dis_upd'].IsEnabled) { throw 'MediaTek model search failed' }
+                    $ops['adb_dis_upd'].IsChecked = $true
+                    $search.Text = 'SM-A155F'
+                    if ($models.SelectedItem.Brand -ne 'Samsung' -or $ops['adb_dis_upd'].IsEnabled -or
+                        $ops['adb_en_upd'].IsEnabled -or !$ops['adb_read'].IsChecked) { throw 'Xiaomi action retained after changing brands' }
+                    $search.Text = 'no_match_999'
+                    if ($models.IsEnabled -or $ops['adb_dis_upd'].IsEnabled) { throw 'Empty model selection retained' }
+                    $search.Clear()
+                    if ($models.SelectedItem.DisplayText -ne 'Auto') { throw 'MediaTek search reset failed' }
+                }
             }
         }
     }

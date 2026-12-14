@@ -16,6 +16,7 @@ namespace OpenDFT
             internal string Target;
             internal string Binding;
             internal string[] Members;
+            internal bool IsNvram { get { return Target == "nvram"; } }
         }
 
         readonly Func<string[], int, ActionResult> run;
@@ -39,10 +40,10 @@ namespace OpenDFT
             return (result.Stdout ?? "").Trim();
         }
 
-        internal Profile Probe()
+        internal Profile Probe(bool nvram = false)
         {
             if (Run(5000, "shell", "id -u") != "0")
-                throw new IOException("EFS requires a root ADB session in TWRP recovery.");
+                throw new IOException("A root ADB session in TWRP recovery is required.");
             string version = Run(5000, "shell", "getprop ro.twrp.version");
             if (string.IsNullOrWhiteSpace(version)) throw new IOException("TWRP recovery was not detected.");
             string hardware = Run(5000, "shell", "getprop ro.boot.serialno");
@@ -52,12 +53,28 @@ namespace OpenDFT
                 !Regex.IsMatch(product, @"^[A-Za-z0-9_.-]+$"))
                 throw new IOException("The device identity cannot be verified.");
             string table = Run(5000, "shell", "if [ -s /etc/twrp.fstab ]; then cat /etc/twrp.fstab; else cat /etc/recovery.fstab; fi");
-            return ParseProfile(table, serial + "\n" + hardware + "\n" + product);
+            return ParseProfile(table, serial + "\n" + hardware + "\n" + product, nvram);
         }
 
-        internal static Profile ParseProfile(string table, string device)
+        internal static Profile ParseProfile(string table, string device, bool nvram = false)
         {
             var lines = table.Split('\n').Select(line => line.Split('#')[0].Trim()).Where(line => line.Length > 0).ToList();
+            if (nvram)
+            {
+                // Accept only a standalone image offered for backup by this recovery.
+                var entries = lines.Where(line => Regex.IsMatch(line, @"^/nvram(?:\s|$)")).ToArray();
+                if (entries.Length != 1 || lines.Any(line => Regex.IsMatch(line, @"\bsubpartitionof=/nvram(?:;|\s|$)")))
+                    throw new InvalidDataException("No standalone NVRAM backup in this recovery.");
+                var fields = new Regex(@"\s+").Split(entries[0], 4);
+                if (fields.Length != 4 || fields[1] != "emmc" ||
+                    !Regex.IsMatch(fields[2], @"^/dev/block/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*by-name/nvram$") ||
+                    !fields[3].StartsWith("flags=", StringComparison.Ordinal) || fields[3].Contains("subpartitionof=") ||
+                    !fields[3].Substring(6).Split(';').Where(f => f.StartsWith("backup=", StringComparison.Ordinal))
+                        .SequenceEqual(new[] { "backup=1" }))
+                    throw new InvalidDataException("TWRP does not declare a supported NVRAM image backup.");
+                return new Profile { Target = "nvram", Members = new[] { "nvram" },
+                    Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + entries[0])) };
+            }
             var roots = lines.Where(line => Regex.IsMatch(line, @"^/efs1?\s") && !line.Contains("subpartitionof=")).ToList();
             if (roots.Count != 1) throw new InvalidDataException("No unique EFS backup group in this recovery.");
             string target = Regex.Split(roots[0], @"\s+")[0];
@@ -134,7 +151,7 @@ namespace OpenDFT
             {
                 byte[] header = Header(input, "twstreamheader", 40);
                 if (BitConverter.ToInt64(header, 32) != 3 || BitConverter.ToInt64(header, 24) != profile.Members.Length)
-                    throw new InvalidDataException("Wrong TWRP version or EFS image count.");
+                    throw new InvalidDataException("Wrong TWRP version or image count.");
                 foreach (string unused in profile.Members)
                 {
                     byte[] entry = Header(input, "twimage", 40);
@@ -144,7 +161,7 @@ namespace OpenDFT
                     // Write_TWIMG leaves the compression field at offset 32 unspecified.
                     if (size <= 0 || size > 512L * 1024 * 1024 ||
                         !profile.Members.Contains(member) || hashes.ContainsKey(member) || name != member + ".emmc.win")
-                        throw new InvalidDataException("Unexpected or duplicate EFS image.");
+                        throw new InvalidDataException("Unexpected or duplicate recovery image.");
                     using (var md5 = MD5.Create())
                     using (var sha = SHA256.Create())
                     {
@@ -155,7 +172,7 @@ namespace OpenDFT
                             Header(input, "twdatablock", 24);
                             const int chunk = 1024 * 1024 - 512;
                             byte[] data = input.ReadBytes(chunk);
-                            if (data.Length != chunk) throw new EndOfStreamException("Truncated EFS image.");
+                            if (data.Length != chunk) throw new EndOfStreamException("Truncated recovery image.");
                             int used = (int)Math.Min(left, chunk);
                             for (int i = used; i < data.Length; i++)
                                 if (data[i] != 0) throw new InvalidDataException("Invalid image padding.");
@@ -167,7 +184,7 @@ namespace OpenDFT
                         md5.TransformFinalBlock(new byte[0], 0, 0);
                         var trailer = Header(input, "md5trailer", 24, size);
                         if (!string.Equals(Field(trailer, 32, 40), Hex(md5.Hash), StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("EFS data checksum failed.");
+                            throw new InvalidDataException("Recovery image checksum failed.");
                         hashes.Add(member, size + "/" + Hex(sha.Hash));
                     }
                 }
@@ -196,27 +213,29 @@ namespace OpenDFT
 
         // Offline verification compares the bytes to the original local receipt only.
         // Restore additionally checks the current device profile and TWRP framing.
-        internal static long VerifyBackup(string source, Func<bool> stop)
+        internal static long VerifyBackup(string source, Func<bool> stop, bool nvram = false)
         {
             using (var file = File.OpenRead(source))
             {
-                CheckReceipt(file, source, null, stop);
+                CheckReceipt(file, source, null, stop, nvram);
                 return file.Length;
             }
         }
 
-        static void CheckReceipt(Stream file, string source, Profile profile, Func<bool> stop)
+        static string ReceiptType(bool nvram) { return nvram ? "OpenDFT-NVRAM-v1" : "OpenDFT-EFS-v1"; }
+
+        static void CheckReceipt(Stream file, string source, Profile profile, Func<bool> stop, bool nvram = false)
         {
             if (stop()) throw new OperationCanceledException();
             if (!source.EndsWith(".ab", StringComparison.OrdinalIgnoreCase) || !File.Exists(source + ".binding"))
-                throw new InvalidDataException("Select an OpenDFT EFS backup with its original .binding file.");
+                throw new InvalidDataException("Select an OpenDFT backup with its original .binding file.");
             if (file.Length < 1024 || file.Length > 3L * 1024 * 1024 * 1024)
-                throw new InvalidDataException("Invalid EFS archive length.");
+                throw new InvalidDataException("Invalid backup archive length.");
             string[] proof;
             using (var input = new BinaryReader(File.OpenRead(source + ".binding")))
             {
                 long size = input.BaseStream.Length;
-                if (size < 1 || size > 16384) throw new InvalidDataException("Invalid EFS binding length.");
+                if (size < 1 || size > 16384) throw new InvalidDataException("Invalid backup binding length.");
                 try
                 {
                     var data = ProtectedData.Unprotect(input.ReadBytes((int)size), null, DataProtectionScope.CurrentUser);
@@ -227,14 +246,14 @@ namespace OpenDFT
                     throw new InvalidDataException("Cannot read this binding. Check the file and Windows user account.", ex);
                 }
             }
-            if (proof.Length != 3 || proof[0] != "OpenDFT-EFS-v1" || !Regex.IsMatch(proof[1], @"\A[A-F0-9]{64}\z") ||
+            if (proof.Length != 3 || proof[0] != ReceiptType(nvram) || !Regex.IsMatch(proof[1], @"\A[A-F0-9]{64}\z") ||
                 (profile != null && proof[1] != profile.Binding) || proof[2] != ArchiveHash(file, stop))
-                throw new InvalidDataException("Backup, device or EFS layout mismatch.");
+                throw new InvalidDataException("Backup, device or partition layout mismatch.");
         }
 
         internal string Backup(Profile profile, string path)
         {
-            if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed.");
+            if (Probe(profile.IsNvram).Binding != profile.Binding) throw new IOException("Device or partition layout changed.");
             string partial = path + ".partial";
             if (File.Exists(path) || File.Exists(partial) || File.Exists(path + ".binding"))
                 throw new IOException("Backup destination is already in use.");
@@ -242,12 +261,12 @@ namespace OpenDFT
             try
             {
                 Run(300000, "backup", "-f", partial, "--twrp", profile.Target);
-                if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed during backup.");
+                if (Probe(profile.IsNvram).Binding != profile.Binding) throw new IOException("Device or partition layout changed during backup.");
                 string images;
                 using (var file = File.OpenRead(partial))
                 {
                     images = Inspect(file, profile);
-                    var data = Encoding.UTF8.GetBytes("OpenDFT-EFS-v1\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
+                    var data = Encoding.UTF8.GetBytes(ReceiptType(profile.IsNvram) + "\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
                     var receipt = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
                     using (var bind = new FileStream(path + ".binding", FileMode.CreateNew, FileAccess.Write))
                     {
@@ -270,6 +289,7 @@ namespace OpenDFT
 
         internal bool Restore(Profile profile, string source, string folder, Action<string> status)
         {
+            if (profile.IsNvram) throw new InvalidDataException("NVRAM cannot be restored as EFS.");
             using (var file = File.OpenRead(source))
             {
                 CheckReceipt(file, source, profile, cancelled);

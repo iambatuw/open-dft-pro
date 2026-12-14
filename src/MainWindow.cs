@@ -1095,6 +1095,7 @@ namespace OpenDFT
         // Exact layout from screen_mediatek.png!
         private void RenderMediaTekWorkspace()
         {
+            _fastbootTable = null;
             var stack = new StackPanel();
 
             var nestedWrap = new WrapPanel { Orientation = Orientation.Horizontal, Background = Brushes.White, Margin = new Thickness(0, 0, 0, 8) };
@@ -1116,32 +1117,42 @@ namespace OpenDFT
                 return;
             }
 
-            // GroupBox "Settings" matching screen_mediatek.png!
             var gbSet = CreateDftGroupBox("Settings");
             gbSet.Margin = new Thickness(0, 0, 0, 8);
             var setStack = new StackPanel();
             setStack.Children.Add(BuildPortScanner(true));
 
             var modRow = new DockPanel();
-            modRow.Children.Add(new TextBlock { Text = "Phone Model :  ", VerticalAlignment = VerticalAlignment.Center, FontSize = 11 });
-            var mtkCombo = new ComboBox { Height = 23, FontSize = 11 };
-            mtkCombo.Items.Add("Auto");
-            foreach (var m in DeviceDatabase.Models.Where(x => x.Chipset.IndexOf("MediaTek", StringComparison.OrdinalIgnoreCase) >= 0 || x.Chipset.IndexOf("Dimensity", StringComparison.OrdinalIgnoreCase) >= 0 || x.Chipset.IndexOf("Helio", StringComparison.OrdinalIgnoreCase) >= 0))
-                mtkCombo.Items.Add(m.DisplayText);
+            modRow.Children.Add(new TextBlock { Text = "Phone Model: ", VerticalAlignment = VerticalAlignment.Center, FontSize = 11 });
+            var search = new TextBox { Width = 94, Height = 23, FontSize = 11, Margin = new Thickness(0, 0, 5, 0),
+                VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Search model, code or chipset" };
+            modRow.Children.Add(search);
+            var mtkCombo = new ComboBox { Height = 23, FontSize = 11, DisplayMemberPath = "DisplayText" };
             var modelInfo = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
             mtkCombo.SelectionChanged += (s, e) =>
             {
-                var match = DeviceDatabase.Models.FirstOrDefault(m => m.DisplayText == (mtkCombo.SelectedItem as string));
+                var match = mtkCombo.SelectedItem as DeviceModelSpec;
                 modelInfo.Text = match == null ? "" : match.Chipset + "  |  " + match.BootloaderKeys;
             };
-            mtkCombo.SelectedIndex = 0;
+            Action filter = () =>
+            {
+                var models = DeviceDatabase.MediaTekModels(_activeBrand == BrandTab.Xiaomi, search.Text);
+                var items = models.Select(m => (object)m).ToList();
+                if (string.IsNullOrWhiteSpace(search.Text)) items.Insert(0, new { DisplayText = "Auto" });
+                mtkCombo.ItemsSource = items;
+                mtkCombo.IsEnabled = items.Count != 0;
+                if (items.Count == 0) modelInfo.Text = "No matching MediaTek model.";
+                else mtkCombo.SelectedIndex = 0;
+            };
+            search.TextChanged += (s, e) => filter();
+            filter();
             modRow.Children.Add(mtkCombo);
             setStack.Children.Add(modRow);
             setStack.Children.Add(modelInfo);
             gbSet.Content = setStack;
             stack.Children.Add(gbSet);
 
-            var gbOps = CreateDftGroupBox("Services (MediaTek ADB / Fastboot / Preloader Scan)");
+            var gbOps = CreateDftGroupBox("Services");
             var opsStack = new StackPanel();
             opsStack.Children.Add(CreateRadioOperationGrid(new[]
             {
@@ -1151,8 +1162,13 @@ namespace OpenDFT
                 Tuple.Create("adb_boot_layout", "Check Boot Layout"),
                 Tuple.Create("adb_avb", "Check Bootloader / Vbmeta State"),
                 Tuple.Create("adb_radio", "Read Baseband / SIM Status"),
-                Tuple.Create("adb_dis_upd", "Disable Update(adb)"),
-                Tuple.Create("adb_parts", "Dump Partitions (df -h)"),
+                Tuple.Create("adb_parts", "Mounted Storage (ADB)"),
+                Tuple.Create("fb_parts", "Partition Manager (Fastboot)"),
+                Tuple.Create("fb_slots", "Slot Status (Fastboot)"),
+                Tuple.Create("nvram_backup", "Backup NVRAM (TWRP)"),
+                Tuple.Create("nvram_verify", "Verify NVRAM Backup"),
+                Tuple.Create("adb_dis_upd", "Disable Update (Xiaomi)"),
+                Tuple.Create("adb_en_upd", "Enable Update (Xiaomi)"),
                 Tuple.Create("fb_slot_a", "Set Slot (A)"),
                 Tuple.Create("fb_slot_b", "Set Slot (B)"),
                 Tuple.Create("adb_reb_rec", "Reboot Recovery"),
@@ -1160,14 +1176,30 @@ namespace OpenDFT
                 Tuple.Create("adb_shot", "Capture Screenshot"),
                 Tuple.Create("adb_logcat", "Logcat Crash Errors")
             }));
+            _radioOps["nvram_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone NVRAM image.";
+            _radioOps["nvram_verify"].ToolTip = "Check the .ab and .binding files on this PC without connecting a phone.";
+            Action updateServices = () =>
+            {
+                var model = mtkCombo.SelectedItem as DeviceModelSpec;
+                bool xiaomi = model != null ? model.Brand == "Xiaomi" : _activeBrand == BrandTab.Xiaomi && mtkCombo.IsEnabled;
+                foreach (var key in new[] { "adb_dis_upd", "adb_en_upd" })
+                {
+                    if (!xiaomi && _radioOps[key].IsChecked == true) _radioOps["adb_read"].IsChecked = true;
+                    _radioOps[key].IsEnabled = xiaomi;
+                }
+            };
+            mtkCombo.SelectionChanged += (s, e) => updateServices();
+            search.TextChanged += (s, e) => updateServices();
+            updateServices();
             var startBtn = CreateDftBlueButton("Start", 29);
             startBtn.Margin = new Thickness(0, 8, 0, 0);
             startBtn.Click += async (s, e) => await ExecuteSelectedRadioOpAsync();
             opsStack.Children.Add(startBtn);
             gbOps.Content = opsStack;
             stack.Children.Add(gbOps);
-
-            SetWorkspace(stack);
+            _fastbootTable = new ListView { Height = 196, Visibility = Visibility.Collapsed };
+            stack.Children.Add(_fastbootTable);
+            SetWorkspace(stack, true);
         }
 
         private void RenderSamsungOdinInspectorWorkspace()
@@ -2041,6 +2073,8 @@ namespace OpenDFT
                 case "efs_backup": await RecoveryEfsAsync(false); break;
                 case "efs_restore": await RecoveryEfsAsync(true); break;
                 case "efs_verify": await VerifyEfsBackupAsync(); break;
+                case "nvram_backup": await RecoveryEfsAsync(false, true); break;
+                case "nvram_verify": await VerifyEfsBackupAsync(true); break;
                 case "qcn_inspect": await InspectBackupAsync(false); break;
                 case "open_backups": ShowBackups(); break;
                 case "adb_props": await ExportDiagnosticSnapshotAsync(); break;
@@ -2489,18 +2523,19 @@ namespace OpenDFT
                 newerHyperOs ? "Open HyperOS DIAG code" : "Open Xiaomi DIAG code");
         }
 
-        private async Task VerifyEfsBackupAsync()
+        private async Task VerifyEfsBackupAsync(bool nvram = false)
         {
             if (_isBusy || _isScanning) return;
-            var dialog = new OpenFileDialog { Title = "Verify EFS Backup", Filter = "OpenDFT TWRP EFS (*.ab)|*.ab" };
+            string kind = nvram ? "NVRAM" : "EFS";
+            var dialog = new OpenFileDialog { Title = "Verify " + kind + " Backup", Filter = "OpenDFT TWRP " + kind + " (*.ab)|*.ab" };
             if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
             if (dialog.ShowDialog(this) != true || _isBusy || _isScanning) return;
             string source = dialog.FileName;
-            StartOperationRaw("Verify EFS Backup", true);
+            StartOperationRaw(dialog.Title, true);
             bool success = false;
             try
             {
-                long length = await Task.Run(() => TwrpEfs.VerifyBackup(source, () => _service.IsCancelled));
+                long length = await Task.Run(() => TwrpEfs.VerifyBackup(source, () => _service.IsCancelled, nvram));
                 if (_service.IsCancelled) throw new OperationCanceledException();
                 AppendLogField("Archive size", length.ToString("N0") + " bytes");
                 AppendLogRaw("#1B8A5A", "SHA-256 matches the local backup receipt. Phone compatibility unchecked.");
@@ -2511,7 +2546,7 @@ namespace OpenDFT
             finally { EndOperation(!success); }
         }
 
-        private async Task RecoveryEfsAsync(bool restore)
+        private async Task RecoveryEfsAsync(bool restore, bool nvram = false)
         {
             string serial = SelectedAdbSerial();
             if (_isBusy || _isScanning || serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
@@ -2519,7 +2554,8 @@ namespace OpenDFT
                 AppendLog("#D32F2F", "Select an ADB device in TWRP recovery with root access.");
                 return;
             }
-            string title = restore ? "Restore EFS" : "Backup EFS";
+            string kind = nvram ? "NVRAM" : "EFS";
+            string title = restore ? "Restore EFS" : "Backup " + kind;
             string source = null;
             if (restore)
             {
@@ -2541,20 +2577,20 @@ namespace OpenDFT
             try
             {
                 var recovery = _service.RecoveryEfs(serial);
-                var profile = await Task.Run(() => recovery.Probe());
+                var profile = await Task.Run(() => recovery.Probe(nvram));
                 string members = string.Join(", ", profile.Members);
-                AppendLogField("TWRP EFS", members);
+                AppendLogField("TWRP " + kind, members);
                 string notice = restore
                     ? "Restore this phone's EFS from " + Path.GetFileName(source) + "?\nOpenDFT will back up the current images first. An interrupted restore may disable cellular service."
-                    : "Save an unencrypted EFS backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
-                if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\nEFS: " + members, title,
+                    : "Save an unencrypted " + kind + " backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
+                if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\n" + kind + ": " + members, title,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
                     _service.CancelCurrentOperation();
                     return;
                 }
                 if (_service.IsCancelled) throw new OperationCanceledException();
-                folder = CreateBackupFolder("TWRP", restore ? "efs_restore" : "efs");
+                folder = CreateBackupFolder("TWRP", restore ? "efs_restore" : kind.ToLowerInvariant());
                 if (restore)
                 {
                     bool changed = await Task.Run(() => recovery.Restore(profile, source, folder, message =>
@@ -2563,9 +2599,9 @@ namespace OpenDFT
                 }
                 else
                 {
-                    string path = Path.Combine(folder, "efs.ab");
+                    string path = Path.Combine(folder, kind.ToLowerInvariant() + ".ab");
                     await Task.Run(() => recovery.Backup(profile, path));
-                    AppendLogRaw("#1B8A5A", "TWRP EFS backup verified. Keep both files together.");
+                    AppendLogRaw("#1B8A5A", "TWRP " + kind + " backup verified. Keep both files together.");
                 }
                 success = true;
             }
@@ -2577,7 +2613,7 @@ namespace OpenDFT
                 _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = true;
                 EndOperation(!success);
                 if (folder != null && Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any())
-                    OpenBackupFolder("EFS backups", folder);
+                    OpenBackupFolder(kind + " backups", folder);
             }
         }
 
