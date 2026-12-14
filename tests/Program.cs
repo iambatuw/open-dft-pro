@@ -457,6 +457,30 @@ namespace OpenDFT.Tests
                 var infs = DriverService.ExtractDriverZipSafely(goodZip, extractDir);
                 Assert(infs.Count == 1 && infs[0].EndsWith("android_winusb.inf", StringComparison.OrdinalIgnoreCase),
                     "ExtractDriverZipSafely extracts INF files from driver zip");
+                bool refusedExisting = false;
+                File.WriteAllText(infs[0], "keep");
+                try { DriverService.ExtractDriverZipSafely(goodZip, extractDir); }
+                catch (IOException) { refusedExisting = true; }
+                Assert(refusedExisting && File.ReadAllText(infs[0]) == "keep", "Driver ZIP never replaces an existing folder");
+                bool cancelledZip = false;
+                int checks = 0;
+                try { DriverService.ExtractDriverZipSafely(goodZip, Path.Combine(dir, "cancel"), () => ++checks == 2); }
+                catch (OperationCanceledException) { cancelledZip = true; }
+                Assert(cancelledZip, "Driver extraction can stop during a file");
+                string duplicates = Path.Combine(dir, "duplicate.zip");
+                using (var archive = ZipFile.Open(duplicates, ZipArchiveMode.Create))
+                {
+                    archive.CreateEntryFromFile(infPath, "same.inf");
+                    archive.CreateEntryFromFile(infPath, "same.inf");
+                }
+                bool refusedDuplicate = false;
+                try { DriverService.ExtractDriverZipSafely(duplicates, Path.Combine(dir, "duplicate")); }
+                catch (IOException) { refusedDuplicate = true; }
+                Assert(refusedDuplicate, "Duplicate driver entries cannot overwrite extracted files");
+                Assert(DriverService.InstallSucceeded(0) && DriverService.InstallSucceeded(3010) &&
+                    DriverService.InstallSucceeded(1641) && !DriverService.InstallSucceeded(259) &&
+                    !DriverService.InstallSucceeded(1223) && !DriverService.InstallSucceeded(1),
+                    "PnPUtil cancellation, no match and errors are not successful installations");
 
                 string badZip = Path.Combine(dir, "evil.zip");
                 using (var archive = ZipFile.Open(badZip, ZipArchiveMode.Create))

@@ -127,7 +127,7 @@ namespace OpenDFT
             };
         }
 
-        public static List<string> ExtractDriverZipSafely(string zipPath, string destinationDir)
+        public static List<string> ExtractDriverZipSafely(string zipPath, string destinationDir, Func<bool> cancelled = null)
         {
             if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
                 throw new FileNotFoundException("Driver ZIP file not found.", zipPath);
@@ -138,22 +138,27 @@ namespace OpenDFT
                     throw new InvalidDataException("Invalid ZIP archive header.");
             }
 
-            if (Directory.Exists(destinationDir))
-                Directory.Delete(destinationDir, true);
+            if (Directory.Exists(destinationDir) || File.Exists(destinationDir))
+                throw new IOException("Driver extraction requires a new folder.");
             Directory.CreateDirectory(destinationDir);
 
             string fullBase = Path.GetFullPath(destinationDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             int entryCount = 0;
             long totalBytes = 0;
 
+            var buffer = new byte[81920];
             using (var archive = ZipFile.OpenRead(zipPath))
             {
                 foreach (var entry in archive.Entries)
                 {
+                    if (cancelled != null && cancelled()) throw new OperationCanceledException();
                     if (++entryCount > MaxZipEntries)
                         throw new InvalidDataException("Driver archive contains too many entries.");
 
                     string relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                    if (Path.IsPathRooted(relative) || relative.Contains(":") ||
+                        relative.Split(Path.DirectorySeparatorChar).Any(part => part == ".."))
+                        throw new InvalidDataException("Unsafe archive path rejected: " + entry.FullName);
                     string target = Path.GetFullPath(Path.Combine(destinationDir, relative));
                     if (!target.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Unsafe archive path rejected: " + entry.FullName);
@@ -164,12 +169,24 @@ namespace OpenDFT
                         continue;
                     }
 
-                    totalBytes += entry.Length;
-                    if (totalBytes > MaxZipUncompressedBytes)
+                    if (entry.Length > MaxZipUncompressedBytes - totalBytes)
                         throw new InvalidDataException("Driver archive exceeds maximum allowed size.");
 
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    entry.ExtractToFile(target, overwrite: true);
+                    using (var input = entry.Open())
+                    using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
+                    {
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            if (cancelled != null && cancelled()) throw new OperationCanceledException();
+                            totalBytes += read;
+                            if (totalBytes > MaxZipUncompressedBytes || output.Length + read > entry.Length)
+                                throw new InvalidDataException("Invalid driver archive size.");
+                            output.Write(buffer, 0, read);
+                        }
+                        if (output.Length != entry.Length) throw new InvalidDataException("Incomplete driver archive entry.");
+                    }
                 }
             }
 
@@ -198,6 +215,11 @@ namespace OpenDFT
                 catch { }
             }
             return found;
+        }
+
+        internal static bool InstallSucceeded(int code)
+        {
+            return code == 0 || code == 3010 || code == 1641;
         }
 
         public static int InstallDriverInfElevated(string infPath)

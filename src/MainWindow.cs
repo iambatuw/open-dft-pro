@@ -20,6 +20,7 @@ namespace OpenDFT
         private readonly DeviceService _service = new DeviceService();
         private readonly DispatcherTimer _autoTimer;
         private bool _isScanning = false;
+        private bool _chooseAdb, _choosePort;
         private bool _isBusy = false;
         private bool _logHasOperations = false;
 
@@ -30,6 +31,7 @@ namespace OpenDFT
         private string _huaweiNestedTab = "Services";
         private string _mtkNestedTab = "Services";
         private Action _updatePortStatus;
+        private Action _clearTargetInputs;
         private string _xiaomiFastbootNestedTab = "Services";
 
         // Device state
@@ -262,6 +264,10 @@ namespace OpenDFT
 
             _adbCombo = new ComboBox { Height = 27, Margin = new Thickness(5, 0, 5, 0), Background = Brushes.White, BorderBrush = B(ColBorderDark), FontSize = 11.5 };
             _adbCombo.SetBinding(ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = _adbCombo });
+            _adbCombo.SelectionChanged += (sender, args) =>
+            {
+                if (!_isScanning) ClearDeviceViews();
+            };
             Grid.SetColumn(_adbCombo, 1);
             row0.Children.Add(_adbCombo);
 
@@ -298,8 +304,9 @@ namespace OpenDFT
             _portCombo.SetBinding(ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = _portCombo });
             _portCombo.SelectionChanged += (sender, args) =>
             {
-                if (!_isScanning && _fastbootTable != null)
-                    _fastbootTable.Visibility = Visibility.Collapsed;
+                if (_isScanning) return;
+                if (_fastbootTable != null) _fastbootTable.Visibility = Visibility.Collapsed;
+                if (_clearTargetInputs != null) _clearTargetInputs();
             };
             Grid.SetColumn(_portCombo, 1);
             row1.Children.Add(_portCombo);
@@ -527,6 +534,7 @@ namespace OpenDFT
         private void RenderRightWorkspace()
         {
             _updatePortStatus = null;
+            _clearTargetInputs = null;
             _fastbootTable = null;
             if (_activeBrand == BrandTab.Qualcomm && _activeSubTab == "General") { RenderQualcommGeneral(); return; }
             if (_activeBrand == BrandTab.Xiaomi && _activeSubTab == "Xiaomi Special") { RenderXiaomiSpecialWorkspace(); return; }
@@ -679,15 +687,23 @@ namespace OpenDFT
                 imeiHint.Visibility = imeiHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             };
 
-            qcomModeCombo.SelectionChanged += (s, e) =>
+            Action clearInputs = () =>
             {
-                // The first row changes its actual target when moving between legacy and indexed mode.
+                originalCheck.IsChecked = false;
                 imei1Chk.IsChecked = false;
                 imei2Chk.IsChecked = false;
                 imei1Box.Clear();
                 imei2Box.Clear();
-                imei1Chk.ToolTip = qcomModeCombo.SelectedIndex == 1 ? "Legacy" : "IMEI 1";
+                // Undo must not recover a previous device's identifiers.
+                imei1Box.IsUndoEnabled = imei2Box.IsUndoEnabled = false;
+                imei1Box.IsUndoEnabled = imei2Box.IsUndoEnabled = true;
                 updateRepair();
+            };
+            _clearTargetInputs = clearInputs;
+            qcomModeCombo.SelectionChanged += (s, e) =>
+            {
+                clearInputs();
+                imei1Chk.ToolTip = qcomModeCombo.SelectedIndex == 1 ? "Legacy" : "IMEI 1";
             };
             originalCheck.Checked += (s, e) => updateRepair();
             originalCheck.Unchecked += (s, e) => updateRepair();
@@ -2087,35 +2103,10 @@ namespace OpenDFT
                 bool changed = !adbT.Result.Select(d => d.Serial + ":" + d.State).SequenceEqual(_adbDevices.Select(d => d.Serial + ":" + d.State)) ||
                                !fbT.Result.Select(d => d.Serial).SequenceEqual(_fastbootDevices.Select(d => d.Serial)) ||
                                !comT.Result.Select(d => d.PnpDeviceId + ":" + d.ComPort).SequenceEqual(_comPorts.Select(d => d.PnpDeviceId + ":" + d.ComPort));
-                string previousAdbSerial = SelectedAdbSerial();
-                string previousFastbootSerial = SelectedFastbootSerial();
-                string previousPortLabel = _portCombo.SelectedItem as string;
                 var newDiag = comT.Result.Where(p => DiagPortProbe.IsCandidate(p) &&
                     !_comPorts.Any(old => old.PnpDeviceId == p.PnpDeviceId && old.ComPort == p.ComPort)).ToList();
-                _adbDevices = adbT.Result; _fastbootDevices = fbT.Result; _comPorts = comT.Result;
+                ApplyDeviceLists(adbT.Result, fbT.Result, comT.Result);
                 if (_updatePortStatus != null) _updatePortStatus();
-
-                _adbCombo.Items.Clear();
-                if (_adbDevices.Count == 0) _adbCombo.Items.Add(errors[0] == null ? "No ADB Device" : "ADB scan failed");
-                else foreach (var d in _adbDevices) _adbCombo.Items.Add(d.DisplayLabel);
-                int adbIndex = _adbDevices.FindIndex(d => d.Serial == previousAdbSerial);
-                _adbCombo.SelectedIndex = adbIndex >= 0 ? adbIndex : _adbDevices.Count > 1 ? -1 : 0;
-                if (_packageDevice != null && !HasAndroid(_packageDevice))
-                {
-                    _packageDevice = null;
-                    _cachedPackages.Clear();
-                    if (_pkgListBox != null) _pkgListBox.Items.Clear();
-                }
-
-                _portCombo.Items.Clear();
-                foreach (var f in _fastbootDevices) _portCombo.Items.Add("[FASTBOOT] " + f.DisplayLabel);
-                foreach (var c in _comPorts) _portCombo.Items.Add(c.DisplayLabel);
-                if (_portCombo.Items.Count == 0) _portCombo.Items.Add("No port");
-                int portIndex = previousPortLabel == null ? -1 : _portCombo.Items.IndexOf(previousPortLabel);
-                _portCombo.SelectedIndex = portIndex >= 0 ? portIndex :
-                    (_comPorts.Count(DiagPortProbe.IsCandidate) > 1 || _fastbootDevices.Count > 1 ? -1 : 0);
-                if (_fastbootTable != null && previousFastbootSerial != SelectedFastbootSerial())
-                    _fastbootTable.Visibility = Visibility.Collapsed;
                 foreach (var port in newDiag) AppendLogField("Diagnostics port", port.DisplayLabel);
 
                 bool xiaomiMtp = _adbDevices.Count == 0 && _comPorts.Any(p => p.IsXiaomiMtpWithoutAdb);
@@ -2132,17 +2123,92 @@ namespace OpenDFT
             finally { _isScanning = false; }
         }
 
+        private void ClearDeviceViews()
+        {
+            _packageDevice = null;
+            _cachedPackages.Clear();
+            if (_pkgListBox != null) _pkgListBox.Items.Clear();
+            if (_partListView != null) _partListView.ItemsSource = null;
+        }
+
+        // Display names and COM numbers can be reused after a disconnect.
+        // Once a selected target disappears, keep the list unselected across AUTO scans.
+        private void ApplyDeviceLists(List<AdbDevice> adb, List<FastbootDevice> fastboot, List<ComPortInfo> ports)
+        {
+            int a = _adbCombo.SelectedIndex;
+            int p = _portCombo.SelectedIndex;
+            int c = p - _fastbootDevices.Count;
+            var priorAdb = a >= 0 && a < _adbDevices.Count ? _adbDevices[a] : null;
+            var priorFb = p >= 0 && p < _fastbootDevices.Count ? _fastbootDevices[p] : null;
+            var priorPort = c >= 0 && c < _comPorts.Count ? _comPorts[c] : null;
+
+            int ai = -1, pi = -1;
+            if (priorAdb != null)
+            {
+                if (adb.Count(d => d.Serial == priorAdb.Serial) == 1)
+                    ai = adb.FindIndex(d => d.Serial == priorAdb.Serial && d.TransportId == priorAdb.TransportId);
+                _chooseAdb = ai < 0;
+                if (_chooseAdb) AppendLogRaw("#B45309", "ADB target changed. Select the device again.");
+            }
+            else if (!_chooseAdb && adb.Count == 1) ai = 0;
+            if (ai < 0 && adb.Count > 1) _chooseAdb = true;
+
+            if (priorFb != null || priorPort != null)
+            {
+                if (priorFb != null && fastboot.Count(d => d.Serial == priorFb.Serial) == 1)
+                    pi = fastboot.FindIndex(d => d.Serial == priorFb.Serial);
+                if (priorPort != null && !string.IsNullOrWhiteSpace(priorPort.PnpDeviceId))
+                {
+                    int match = ports.FindIndex(d => d.ComPort == priorPort.ComPort &&
+                        string.Equals(d.PnpDeviceId, priorPort.PnpDeviceId, StringComparison.OrdinalIgnoreCase));
+                    if (match >= 0) pi = fastboot.Count + match;
+                }
+                _choosePort = pi < 0;
+                if (_choosePort) AppendLogRaw("#B45309", "USB target changed. Select the port again.");
+            }
+            else if (!_choosePort)
+            {
+                if (fastboot.Count + ports.Count == 1) pi = 0;
+                else if (fastboot.Count == 1 && !ports.Any(DiagPortProbe.IsCandidate)) pi = 0;
+                else if (fastboot.Count + ports.Count > 1) _choosePort = true;
+            }
+
+            _adbDevices = adb;
+            _fastbootDevices = fastboot;
+            _comPorts = ports;
+            _adbCombo.Items.Clear();
+            if (adb.Count == 0) _adbCombo.Items.Add(_scanErrors[0] == null ? "No ADB Device" : "ADB scan failed");
+            else foreach (var d in adb) _adbCombo.Items.Add(d.DisplayLabel);
+            _adbCombo.SelectedIndex = adb.Count == 0 ? 0 : ai;
+            if (ai < 0 || priorAdb == null || priorAdb.State != adb[ai].State) ClearDeviceViews();
+
+            _portCombo.Items.Clear();
+            foreach (var f in fastboot) _portCombo.Items.Add("[FASTBOOT] " + f.DisplayLabel);
+            foreach (var port in ports) _portCombo.Items.Add(port.DisplayLabel);
+            if (_portCombo.Items.Count == 0)
+                _portCombo.Items.Add(_scanErrors[1] == null && _scanErrors[2] == null ? "No port" : "Port scan failed");
+            _portCombo.SelectedIndex = fastboot.Count + ports.Count == 0 ? 0 : pi;
+            if (_clearTargetInputs != null && ((priorPort != null && pi < 0) ||
+                (priorPort == null && pi >= fastboot.Count))) _clearTargetInputs();
+            if (_fastbootTable != null && (priorFb == null || pi < 0)) _fastbootTable.Visibility = Visibility.Collapsed;
+        }
+
         private string SelectedAdbSerial()
         {
             if (_adbDevices.Count == 0 || _adbCombo.SelectedIndex < 0 || _adbCombo.SelectedIndex >= _adbDevices.Count) return null;
-            return _adbDevices[_adbCombo.SelectedIndex].Serial;
+            string serial = _adbDevices[_adbCombo.SelectedIndex].Serial;
+            return _adbDevices.Count(d => d.Serial == serial) == 1 ? serial : null;
         }
 
         private string SelectedFastbootSerial()
         {
             if (_fastbootDevices.Count == 0) return null;
             int index = _portCombo.SelectedIndex;
-            if (index >= 0 && index < _fastbootDevices.Count) return _fastbootDevices[index].Serial;
+            if (index >= 0 && index < _fastbootDevices.Count)
+            {
+                string serial = _fastbootDevices[index].Serial;
+                if (_fastbootDevices.Count(d => d.Serial == serial) == 1) return serial;
+            }
             return null;
         }
 
@@ -2271,6 +2337,7 @@ namespace OpenDFT
                     string diagErr = null;
                     var diagInfo = await Task.Run(() => DiagPortProbe.ReadDiagDeviceInfo(diagPort.ComPort, out diagErr));
                     swDiag.Stop();
+                    if (_service.IsCancelled) return;
                     if (diagInfo == null)
                     {
                         AppendLogRaw("#D32F2F", diagErr ?? "DIAG read failed.");
@@ -2295,6 +2362,7 @@ namespace OpenDFT
                         AppendLogField("Separate ADB source", serial);
                     }
                 }
+                catch (Exception ex) { AppendLogRaw("#D32F2F", "DIAG read failed: " + ex.Message); return; }
                 finally { EndOperation(!diagComplete); }
             }
             if (serial == null)
@@ -2308,11 +2376,13 @@ namespace OpenDFT
                 return;
             }
 
+            if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
             StartOperationRaw("Reading Radio / Baseband / Telephony...");
             bool radioComplete = false;
             try
             {
                 var report = await Task.Run(() => _service.RefreshRadioDiagnostics(serial));
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
                 AppendLogRaw(ColBluePrimary, "=== Radio / Baseband / SIM Telemetry ===");
                 foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     AppendLogRaw("#222222", l);
@@ -2779,12 +2849,12 @@ namespace OpenDFT
                         }
                         if (detectedPort == null && !ambiguous && !_service.IsCancelled) AppendLogRaw("#D32F2F", "No Diagnostics port detected. Retry Scan PORT.");
                     }
-                    finally { _rightWorkspace.IsEnabled = true; EndOperation(detectedPort == null && !ambiguous); }
+                    finally { _rightWorkspace.IsEnabled = true; EndOperation(detectedPort == null); }
                 }
             }
             catch (Exception ex) { AppendLog("#D32F2F", "MiDiag: " + ex.Message); }
             await RefreshAllConnectionsAsync(quiet: true);
-            if (ambiguous) _portCombo.SelectedIndex = -1;
+            if (ambiguous) { _choosePort = true; _portCombo.SelectedIndex = -1; }
             if (detectedPort == null) return;
             int idx = _comPorts.FindIndex(p => DiagPortProbe.IsCandidate(p) && p.ComPort == detectedPort.ComPort && p.PnpDeviceId == detectedPort.PnpDeviceId);
             _portCombo.SelectedIndex = idx >= 0 ? _fastbootDevices.Count + idx : -1;
@@ -3189,6 +3259,7 @@ namespace OpenDFT
                 dlg.InitialDirectory = _lastDriverDir;
             if (dlg.ShowDialog(this) != true) return;
             _lastDriverDir = Path.GetDirectoryName(dlg.FileName);
+            if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
 
             string tempExtractDir = null;
             try
@@ -3196,10 +3267,21 @@ namespace OpenDFT
                 List<string> infs;
                 if (string.Equals(Path.GetExtension(dlg.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    tempExtractDir = Path.Combine(Path.GetTempPath(), "OpenDFT_Driver_" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                    StartOperationRaw("Extracting driver archive: " + Path.GetFileName(dlg.FileName));
-                    infs = await Task.Run(() => DriverService.ExtractDriverZipSafely(dlg.FileName, tempExtractDir));
-                    EndOperation();
+                    string archivePath = dlg.FileName;
+                    string scratch = Path.Combine(Path.GetTempPath(), "OpenDFT_Driver_" + Guid.NewGuid().ToString("N"));
+                    if (Directory.Exists(scratch)) throw new IOException("Temporary folder already exists.");
+                    tempExtractDir = Directory.CreateDirectory(scratch).FullName;
+                    StartOperationRaw("Extracting driver archive: " + Path.GetFileName(archivePath));
+                    bool extracted = false;
+                    try
+                    {
+                        infs = await Task.Run(() => DriverService.ExtractDriverZipSafely(archivePath,
+                            Path.Combine(tempExtractDir, "package"), () => _service.IsCancelled));
+                        if (_service.IsCancelled) return;
+                        extracted = true;
+                    }
+                    catch (OperationCanceledException) { return; }
+                    finally { EndOperation(!extracted); }
                 }
                 else
                 {
@@ -3209,7 +3291,6 @@ namespace OpenDFT
             }
             catch (Exception ex)
             {
-                EndOperation();
                 AppendLog("#D32F2F", "Driver package failed: " + ex.Message);
             }
             finally
@@ -3224,7 +3305,9 @@ namespace OpenDFT
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             foreach (var infPath in infPaths)
             {
-                InfDriverMetadata meta = DriverService.ParseInfMetadata(infPath);
+                InfDriverMetadata meta;
+                try { meta = DriverService.ParseInfMetadata(infPath); }
+                catch (Exception ex) { AppendLog("#D32F2F", "Cannot read driver INF: " + ex.Message); return; }
                 string vidNote = meta.HardwareVids == "VID_18D1"
                     ? "\nNote: This INF targets VID_18D1 (Google ADB/Fastboot). Qualcomm DIAG ports (VID_05C6) require Qualcomm HS-USB Serial drivers."
                     : "";
@@ -3246,15 +3329,21 @@ namespace OpenDFT
 
                 StartOperationRaw("Installing driver: " + Path.GetFileName(infPath));
                 _rightWorkspace.IsEnabled = false;
+                bool installed = false;
+                // PnPUtil runs elevated. STOP cannot cancel a Windows driver installation.
+                _stopBtn.IsEnabled = false;
                 try
                 {
                     int exitCode = await Task.Run(() => DriverService.InstallDriverInfElevated(infPath));
+                    installed = DriverService.InstallSucceeded(exitCode);
                     if (exitCode == 0)
                         AppendLogRaw("#1B8A5A", "Driver added to store and installed successfully (exit 0).");
                     else if (exitCode == 3010)
-                        AppendLogRaw("#1B8A5A", "Driver installed; Windows reboot recommended (exit 3010).");
+                        AppendLogRaw("#1B8A5A", "Driver installed. Restart Windows to finish (exit 3010).");
+                    else if (exitCode == 1641)
+                        AppendLogRaw("#1B8A5A", "Driver installed. Windows is restarting (exit 1641).");
                     else if (exitCode == 259)
-                        AppendLogRaw("#1B8A5A", "Driver added to Windows Driver Store (exit 259: no plugged hardware needed immediate update).");
+                        AppendLogRaw("#964308", "No matching device or a better driver is already in use (exit 259).");
                     else if (exitCode == 1223)
                         AppendLogRaw("#D32F2F", "Driver install cancelled at UAC prompt (exit 1223).");
                     else
@@ -3262,13 +3351,20 @@ namespace OpenDFT
                 }
                 catch (Exception ex)
                 {
-                    AppendLogRaw("#D32F2F", "Driver install error: " + ex.Message);
+                    var win32 = ex as System.ComponentModel.Win32Exception;
+                    if (win32 != null && win32.NativeErrorCode == 1223)
+                    {
+                        _service.CancelCurrentOperation();
+                        AppendLogRaw("#964308", "Driver installation cancelled at the UAC prompt.");
+                    }
+                    else AppendLogRaw("#D32F2F", "Driver install error: " + ex.Message);
                 }
                 finally
                 {
                     _rightWorkspace.IsEnabled = true;
-                    EndOperation();
+                    EndOperation(!installed);
                 }
+                if (!installed) break;
             }
             await RefreshAllConnectionsAsync(quiet: true);
             OpenDriverDiagnostics(openDevMgmt: false);

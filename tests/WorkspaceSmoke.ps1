@@ -277,6 +277,97 @@ try {
     }
     $type.GetField('_pkgFilterBox',$flags).GetValue($window).Text = 'disabled'
     if ($list.Items.Count -ne 1 -or $list.Items[0] -ne 'org.disabled [DISABLED]') { throw 'Package search mismatch' }
+    # Reproduce AUTO refreshes without scanning the host or launching ADB.
+    $apply = $type.GetMethod('ApplyDeviceLists',$flags)
+    $scanning = $type.GetField('_isScanning',$flags)
+    $adbSet = [Collections.Generic.List[OpenDFT.AdbDevice]]::new()
+    $fbSet = [Collections.Generic.List[OpenDFT.FastbootDevice]]::new()
+    $usbSet = [Collections.Generic.List[OpenDFT.ComPortInfo]]::new()
+    function Set-TestConnections {
+        $scanning.SetValue($window,$true)
+        try { $apply.Invoke($window,@($adbSet,$fbSet,$usbSet)) }
+        finally { $scanning.SetValue($window,$false) }
+    }
+    $adb.TransportId = '1'
+    $other = [OpenDFT.AdbDevice]::new()
+    $other.Serial = 'OTHER'
+    $other.State = 'device'
+    $adbSet.Add($other)
+    $adbSet.Add($adb)
+    $fbSet.Add($fastboot)
+    Set-TestConnections
+    if ($adbCombo.SelectedIndex -ne 1 -or $cache.Count -ne 3) { throw 'ADB reorder lost the selected device' }
+    $adbSet = [Collections.Generic.List[OpenDFT.AdbDevice]]::new()
+    $adbSet.Add($other)
+    $fbSet = [Collections.Generic.List[OpenDFT.FastbootDevice]]::new()
+    $replacement = [OpenDFT.FastbootDevice]::new()
+    $replacement.Serial = 'REPLACEMENT'
+    $fbSet.Add($replacement)
+    Set-TestConnections
+    Set-TestConnections
+    if ($adbCombo.SelectedIndex -ne -1 -or $portList.SelectedIndex -ne -1 -or $cache.Count) { throw 'Silent target switch on rescan' }
+    $adbCombo.SelectedIndex = 0
+    $portList.SelectedIndex = 0
+    Set-TestConnections
+    if ($adbCombo.SelectedIndex -ne 0 -or $portList.SelectedIndex -ne 0) { throw 'Explicit selection lost on rescan' }
+    $otherAgain = [OpenDFT.AdbDevice]::new()
+    $otherAgain.Serial = $other.Serial
+    $otherAgain.TransportId = '2'
+    $adbSet = [Collections.Generic.List[OpenDFT.AdbDevice]]::new()
+    $adbSet.Add($otherAgain)
+    $usb = [OpenDFT.ComPortInfo]::new()
+    $usb.ComPort = 'COM7'
+    $usb.Name = 'Test USB'
+    $usb.PnpDeviceId = 'USB\A'
+    $usbSet.Add($usb)
+    Set-TestConnections
+    if ($adbCombo.SelectedIndex -ne -1) { throw 'New transport reused ADB selection' }
+    $portList.SelectedIndex = 1
+    $fbSet = [Collections.Generic.List[OpenDFT.FastbootDevice]]::new()
+    Set-TestConnections
+    if ($portList.SelectedIndex -ne 0) { throw 'COM target lost on port list reorder' }
+    $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Xiaomi)
+    $type.GetField('_activeSubTab',$flags).SetValue($window,'Xiaomi Special')
+    $type.GetField('_activeNestedTab',$flags).SetValue($window,'Security Tools')
+    $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+    $view = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+    $card = $view.Children[0].Children[0].Child.Children
+    $fields = $card[2].Children
+    $fields[0].IsChecked = $true
+    $entry = $fields[2].Children[0].Child.Children[1]
+    $entry.Text = '123'
+    Set-TestConnections
+    if ($entry.Text -ne '123' -or !$fields[0].IsChecked) { throw 'Stable scan cleared the form' }
+    $otherUsb = [OpenDFT.ComPortInfo]::new()
+    $otherUsb.ComPort = $usb.ComPort
+    $otherUsb.Name = $usb.Name
+    $otherUsb.PnpDeviceId = 'USB\B'
+    $usbSet = [Collections.Generic.List[OpenDFT.ComPortInfo]]::new()
+    $usbSet.Add($otherUsb)
+    Set-TestConnections
+    Set-TestConnections
+    if ($portList.SelectedIndex -ne -1) { throw 'COM label reuse selected different hardware' }
+    if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo -or $card[0].IsEnabled) {
+        throw 'Previous target input or confirmation retained on disconnect'
+    }
+    $portList.SelectedIndex = 0
+    $fields[0].IsChecked = $true
+    $entry.Text = '123'
+    $fields[1].SelectedIndex = 1
+    if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Mode change retained prior input' }
+    $fields[0].IsChecked = $true
+    $entry.Text = '123'
+    $portList.SelectedIndex = -1
+    if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Manual selection retained prior input' }
+    $adbSet.Add($other)
+    $fbSet.Add($replacement)
+    $fbSet.Add($replacement)
+    Set-TestConnections
+    $adbCombo.SelectedIndex = 0
+    $portList.SelectedIndex = 0
+    if ($type.GetMethod('SelectedAdbSerial',$flags).Invoke($window,@()) -or $selected.Invoke($window,@())) {
+        throw 'Ambiguous serial was allowed as a command target'
+    }
     Write-Output "Passed $count WPF layout checks, $offlineChecks offline button checks, Smart Test and CIT menus, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
 } finally {
     $window.Close()

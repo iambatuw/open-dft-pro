@@ -6,6 +6,8 @@
 
 ## v4.0 Yenilikleri (DFT Pro Arayüz ve İşlev Analizi Sonrası)
 
+**AUTO tarama** sırasında seçilen cihaz kaybolursa listeden yeni hedefi seçin. ADB ve PORT bağlantıları bağımsızdır. Aynı seri numarasıyla birden fazla ADB veya Fastboot cihazı göründüğünde komut gönderilmez. Port veya yöntem değiştiğinde Xiaomi Special formundaki kimlik alanları ve onay temizlenir.
+
 - **10 Markanın Tamamı İçin Özgün Alt Sekmeler**:
   - **Xiaomi** — `Xiaomi Special`, `Adb Services`, `MediaTek`, `Flash EDL`, `Service EDL`, `Make Root` ve `Fastboot`. Xiaomi Special içinde `Tools` ile `TWRP Mode` grupları dar pencerede girişlerin altına geçer. Alt sekmeler `Security Tools`, `QCN Tool` ve `Mi Asistan`. Üst menüde `Apk Manager` ve `Settings → Partition / Slot` bulunur. Tahoma yazı tipi ve renkler ekran görüntülerine göre seçildi.
   - **Samsung**: `Flash (Odin .tar/.tar.md5 Inspector)`, `Download / CSC` (Knox Warranty Bit, CSC, OneUI), `Service EDL`, `Adb Tools / MTP` (`*#0*#` test menüsü, `adb reboot download`).

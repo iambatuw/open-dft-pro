@@ -37,17 +37,30 @@ REA ile TR Tools PRO 2.0.6.0 için Windows PE kaynakları ve içe aktarımları 
 | ADB ve Fastboot Toolkit | Bilgi, bölüm, slot ve yeniden başlatma seçenekleri bağlantı türüne göre ayrılır. Bazı markaların Services sekmeleri ortak ADB işlemlerini tekrarlar. |
 | Sideload Toolkit | Mi Asistan ile aynı görünüm kullanılır. Sideload üzerinden EFS silme ve fabrika ayarlarına döndürme yok. |
 
+### Repair ekranı ve bağlantı türü
+
+| Görseldeki kontrol | OpenDFT karşılığı | Doğrulama sınırı |
+| --- | --- | --- |
+| Diag Mode ve Adb Mode | ADB ve PORT seçimleri bağımsızdır. ADB bilgileri ile DIAG portu ayrı kaynaklardır. | Aynı bilgisayarda görünmeleri aynı telefona ait olduklarını kanıtlamaz. |
+| İki kimlik alanı ve onay | Xiaomi Special ekranındaki alanlar ve onay, port veya yöntem değiştiğinde temizlenir. | Sentetik girişle bağlantı kaybı, aynı COM numarasının yeniden kullanılması, yöntem değişimi ve geri alma geçmişi sınandı. |
+| Patch Setting | TR Tools ekranında yöntem adları görünüyor. OpenDFT'de bu seçeneklerin tümüne karşılık gelen bir çalışma modu bulunmuyor. | Görsel ve sürüm notlarından yama davranışı veya iki ürünün eşdeğerliği çıkarılamaz. |
+| WiFi Mac, BT Mac ve Meid | Bazı adresler bilgi ekranlarında görüntülenebilir. | Görseldeki düzenleme işlevlerinin karşılığı doğrulanmadı. |
+
+TR Tools PRO 2.0.6.0 dosyasının SHA-256 değeri önceki incelemeyle eşleşti. REA ile PE ek veri alanı, yükleme yapılandırması ve sertifika tablosu ayrıca incelendi. EXE yanında aynı adlı PDB bulunmadı. [Microsoft PE belgelerinde](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) belirtilen dışa aktarım ve kaynak tabloları özel işlevlerin kaynak kodunu vermez. [2.0.5.1 sürüm duyurusu](https://news.halabtech.com/tr-tools-pro-v2-0-5-1-has-been-released-en-2026-08-05/) başka bir sürümü anlatıyor. Yerel sürümün Repair işleminin içeride nasıl yürütüldüğü belirlenemedi. TR Tools kodu aktarılmadı.
+
 ## Çevrimdışı kontrol sonuçları
 
-REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.305 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
+REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.321 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
 
 | İnceleme | Kanıt | Sonuç ve kapsam |
 | --- | --- | --- |
 | TR Tools PRO | `inspect-native-exports` ve `inspect-pe-resources` | Dışa aktarılan işlev sayısı sıfır. Dokuz kaynakta uygulama kodu görülmedi. IMEI veya EFS işlem kodu elde edilmedi. Dahili işlevlerin davranışı belirlenemedi. |
-| OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair ve NvBackupService için üye taraması tamamlandı. General, arşiv kontrolü, EFS geri yükleme ve mevcut DIAG işlemlerinin metotları derlemede bulundu. Bu bulgu telefon testi yerine geçmez. |
+| OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair, DiagPortProbe, NvBackupService, DeviceService ve DriverService için üye taraması tamamlandı. Seçilen yedi sınıfta 360 metot kaydı bulundu. Bu bulgu telefon testi yerine geçmez. |
 | Yedek bütünlüğü | Sentetik TWRP arşivleri ve ADB yanıtları | Yedek alırken cihaz değiştiğinde arşiv yayımlanmadı. Eksik, bozuk veya aşırı büyük kayıt ve değiştirilmiş arşiv reddedildi. Doğrulama sırasında durdurma sınandı. |
 
-- 210 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
+- 214 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
+- [ADB hedef seçimi](https://developer.android.com/tools/adb) için bağlantı sırası, aynı seri numarasıyla gelen yeni bağlantı ve birden çok aynı seri numarası denendi. Fastboot ve USB seçimlerinde bağlantı kaybı ve port sırası değişimi de sınandı. Başka bir cihaz otomatik seçilmedi.
+- Sürücü ZIP testleri mevcut klasörü koruma, yinelenen dosya, işlem iptali ve dizin dışına çıkmayı kapsar. [PnPUtil dönüş kodlarına](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-return-values) göre 259 kurulum başarısı sayılmaz. UAC iptali ve hata sonuçları da başarıdan ayrılır.
 - WPF denetimi 49 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 147 yerleşim kontrolü ve 25 çevrimdışı düğme testi geçti.
 - CSV'deki 624 satır, tekrarlanan kontrolleri de sayar. 196 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 329 radyo seçeneği 40 ayrı işlem anahtarıyla eşleşti. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
 - ADB ve Fastboot hata satırlarının cihaz sayılması ve yanlış bağlantı türüyle işlem başlatılması için regresyon testleri eklendi. APK kurulumu açık başarı yanıtı gerektirir. Cihaz özellikleri yedeği benzersiz bir klasöre kaydedilir ve kişisel bilgiler içerebilir.
