@@ -293,12 +293,10 @@ namespace OpenDFT
             string miOs = FirstProp(props, new[] { "ro.mi.os.version.name", "ro.miui.ui.version.name", "ro.build.display.id" }, "-");
             string market = FirstProp(props, new[] { "ro.product.marketname", "ro.product.vendor.marketname", "ro.product.odm.marketname" }, "-");
             string region = FirstProp(props, new[] { "ro.miui.region", "ro.boot.hwc", "ro.product.mod_device" }, "-");
-            string flashLocked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
-            string lockedLabel = flashLocked == "1" ? "locked" : (flashLocked == "0" ? "unlocked" : flashLocked);
+            string lockedLabel = BootLockState(props);
             string oneUiRaw = FirstProp(props, new[] { "ro.build.version.oneui" }, "");
             string oneUiLabel = string.IsNullOrEmpty(oneUiRaw) ? "-" : oneUiRaw;
-            string slotClean = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "").TrimStart('_');
-            if (string.IsNullOrEmpty(slotClean)) slotClean = "A-Only";
+            string slotClean = ActiveBootSlot(props);
 
             string imei1, imei2;
             ReadReadOnlyImeiViaAdb(s, props, RootAccessGranted(suRes), out imei1, out imei2);
@@ -564,41 +562,90 @@ namespace OpenDFT
             };
         }
 
-        public string ReadTempRootAnalysis(string serial)
+        internal static string ActiveBootSlot(Dictionary<string, string> props)
         {
-            string s = SafetyGuard.SanitizeSerial(serial);
-            var propsRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "getprop" }, 8000);
+            string slot = FirstProp(props, new[] { "ro.boot.slot_suffix", "ro.boot.slot" }, "").TrimStart('_').ToLowerInvariant();
+            return slot == "a" || slot == "b" ? slot : "Unknown";
+        }
+
+        internal static string BootLockState(Dictionary<string, string> props)
+        {
+            var states = new HashSet<string>();
+            foreach (string key in new[] { "ro.boot.flash.locked", "ro.boot.vbmeta.device_state", "ro.secureboot.lockstate" })
+            {
+                string value;
+                if (!props.TryGetValue(key, out value) || string.IsNullOrWhiteSpace(value)) continue;
+                value = value.Trim().ToLowerInvariant();
+                if (value == "locked" || value == "1") states.Add("locked");
+                if (value == "unlocked" || value == "0") states.Add("unlocked");
+            }
+            if (states.Count > 1) return "Unknown (conflicting properties)";
+            return states.Count == 1 ? states.First() : "Unknown";
+        }
+
+        internal static string BootStatusReport(Dictionary<string, string> props)
+        {
+            string oem = FirstProp(props, new[] { "ro.oem_unlock_supported" }, "");
+            string brand = FirstProp(props, new[] { "ro.product.manufacturer", "ro.product.brand" }, "Unknown");
+            string model = FirstProp(props, new[] { "ro.product.model", "ro.product.device" }, "Unknown");
+            var report = new StringBuilder();
+            report.AppendLine("Device: " + brand + " " + model);
+            report.AppendLine("Platform: " + FirstProp(props, new[] { "ro.soc.model", "ro.board.platform", "ro.hardware" }, "Unknown"));
+            report.AppendLine("Bootloader: " + BootLockState(props));
+            report.AppendLine("OEM unlock support: " + (oem == "1" ? "Reported by firmware" : oem == "0" ? "Not supported by firmware" : "Unknown"));
+            report.AppendLine("Verified Boot: " + FirstProp(props, new[] { "ro.boot.verifiedbootstate" }, "Unknown"));
+            report.AppendLine("VBMeta: " + FirstProp(props, new[] { "ro.boot.vbmeta.device_state" }, "Unknown"));
+            report.AppendLine("Active slot: " + ActiveBootSlot(props));
+            if (oem == "1" && BootLockState(props) == "locked")
+                report.AppendLine("OEM permission: " + (Regex.IsMatch(brand, @"^(xiaomi|redmi|poco)$", RegexOptions.IgnoreCase)
+                    ? "Check Mi Unlock status in Developer options." : "Check Developer options and manufacturer policy."));
+            return report.ToString().TrimEnd();
+        }
+
+        internal static string VisibleBootImages(ActionResult listing, string slot)
+        {
+            if (listing == null || !listing.Success) return "Unknown";
+            var images = (listing.Stdout ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim()).Where(name => Regex.IsMatch(name, @"^(?:init_)?boot(?:_[ab])?$"))
+                .Where(name => !name.EndsWith("_a") && !name.EndsWith("_b") || slot == "Unknown" || name.EndsWith("_" + slot))
+                .Distinct().OrderBy(name => name).ToArray();
+            return images.Length == 0 ? "Unknown" : string.Join(", ", images);
+        }
+
+        private Dictionary<string, string> ReadBootProperties(string serial)
+        {
+            var propsRes = ReadRawShellDiagnostic(serial, "getprop", 8000);
             var props = OutputParsers.ParseGetprop(propsRes.Stdout);
             if (!propsRes.Success || props.Count == 0)
                 throw new IOException("ADB getprop failed: " + (propsRes.Error ?? "No device properties returned."));
+            return props;
+        }
+
+        public string ReadBootStatus(string serial)
+        {
+            return BootStatusReport(ReadBootProperties(serial));
+        }
+
+        public string ReadTempRootAnalysis(string serial)
+        {
+            string s = SafetyGuard.SanitizeSerial(serial);
+            var props = ReadBootProperties(s);
             var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
             var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "su -c 'id -u'" }, 5000);
             var magiskRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "magisk -v" }, 5000);
-            var initBootRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "ls /dev/block/by-name/init_boot* 2>/dev/null || echo none" }, 5000);
-
-            string locked = FirstProp(props, new[] { "ro.boot.flash.locked", "ro.secureboot.lockstate" }, "-");
-            string sdk = FirstProp(props, new[] { "ro.build.version.sdk" }, "0");
-            string firstApi = FirstProp(props, new[] { "ro.product.first_api_level" }, sdk);
-            string slotSuffix = FirstProp(props, new[] { "ro.boot.slot_suffix" }, "none");
-            bool usesInitBoot = initBootRes.Success && (initBootRes.Stdout ?? "").Contains("/init_boot");
-            string kernel = string.IsNullOrWhiteSpace(unameRes.Stdout) ? "-" : unameRes.Stdout.Trim();
+            var images = ReadRawShellDiagnostic(s, "ls -1 /dev/block/by-name", 5000);
+            string kernel = !unameRes.Success || string.IsNullOrWhiteSpace(unameRes.Stdout) ? "Unknown" : unameRes.Stdout.Trim();
             string suState = RootAccessGranted(suRes) ? "Root Granted (uid 0)" : "Root Not Granted";
             string magiskVer = (magiskRes.Success && !string.IsNullOrWhiteSpace(magiskRes.Stdout)) ? magiskRes.Stdout.Trim() : "None detected";
-            string targetPart = usesInitBoot ? "init_boot" : "boot (verify device layout)";
-            bool sunstone = string.Equals(FirstProp(props, new[] { "ro.product.device", "ro.product.vendor.device" }, ""), "sunstone", StringComparison.OrdinalIgnoreCase);
-
             var sb = new StringBuilder();
-            if (sunstone) sb.AppendLine("Model Profile    : Redmi Note 12 5G (sunstone / Snapdragon 4 Gen 1)");
-            sb.AppendLine("Kernel Release   : " + kernel);
-            sb.AppendLine("Bootloader State : " + (locked == "1" ? "LOCKED (Temp RAM boot blocked)" : (locked == "0" ? "UNLOCKED (check fastboot boot support)" : "Unknown (do not boot an image yet)")));
-            sb.AppendLine("Current Root     : " + suState + " | Magisk: " + magiskVer);
-            sb.AppendLine("Active A/B Slot  : " + slotSuffix);
-            sb.AppendLine("Target Partition : " + targetPart + " (Android SDK " + sdk + " / First API " + firstApi + ")");
-            sb.AppendLine("GKI Signal      : " + (System.Text.RegularExpressions.Regex.IsMatch(kernel, @"android(12|13|14|15)-")
-                ? "Android GKI-style release; verify module support for this exact kernel."
-                : "GKI compatibility cannot be inferred from this release."));
-            sb.AppendLine("Temp Boot Note  : fastboot boot loads a compatible image into RAM only when the bootloader supports it; no flash write is requested.");
-            if (sunstone && locked == "1") sb.AppendLine("Unlock Path     : Xiaomi account authorization is required before normal fastboot boot; no temporary unlock is available here.");
+            sb.AppendLine(BootStatusReport(props));
+            sb.AppendLine("Kernel: " + kernel);
+            sb.AppendLine("Current root: " + suState + " | Magisk: " + magiskVer);
+            sb.AppendLine("Visible boot partitions: " + VisibleBootImages(images, ActiveBootSlot(props)));
+            sb.AppendLine("First API: " + FirstProp(props, new[] { "ro.product.first_api_level" }, "Unknown"));
+            sb.AppendLine("GKI: Compatibility unverified");
+            sb.AppendLine("Temp boot: " + (BootLockState(props) == "unlocked"
+                ? "Image and bootloader support unverified" : "Blocked until an unlocked bootloader is confirmed"));
             ThrowIfCancelled();
             return sb.ToString().TrimEnd();
         }

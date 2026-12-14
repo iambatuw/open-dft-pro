@@ -190,14 +190,33 @@ namespace OpenDFT.Tests
                 });
                 Assert(!flashRecovery.Blocked, "Allows flash on recovery.img");
 
-                var bootImg = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                var bootRequest = new SafeActionRequest
                 {
                     ActionId = "fastboot_boot_image",
                     Mode = ActionTargetMode.Fastboot,
                     Serial = "A51FB9C9",
                     LocalFilePath = tmpImg
-                });
-                Assert(!bootImg.Blocked && bootImg.DisplayCommand.Contains(" boot "), "Allows temporary fastboot boot image");
+                };
+                Assert(SafetyGuard.EvaluateActionSafety(bootRequest).Blocked, "Temp Boot blocks renamed or incomplete images");
+                var bytes = new byte[8192];
+                System.Text.Encoding.ASCII.GetBytes("ANDROID!").CopyTo(bytes, 0);
+                BitConverter.GetBytes(4).CopyTo(bytes, 40);
+                BitConverter.GetBytes(1584).CopyTo(bytes, 20);
+                BitConverter.GetBytes(4096).CopyTo(bytes, 12);
+                File.WriteAllBytes(tmpImg, bytes);
+                Assert(SafetyGuard.EvaluateActionSafety(bootRequest).Blocked, "Temp Boot refuses a standalone kernel-less init_boot");
+                BitConverter.GetBytes(4096).CopyTo(bytes, 8);
+                File.WriteAllBytes(tmpImg, bytes);
+                Assert(SafetyGuard.EvaluateActionSafety(bootRequest).Blocked, "Temp Boot refuses a truncated ramdisk");
+                BitConverter.GetBytes(0).CopyTo(bytes, 12);
+                File.WriteAllBytes(tmpImg, bytes);
+                var bootImg = SafetyGuard.EvaluateActionSafety(bootRequest);
+                Assert(!bootImg.Blocked && bootImg.Risk == ActionRiskLevel.High && bootImg.DisplayCommand.Contains(" boot "),
+                    "A bounded Android v4 kernel image still requires confirmation");
+                BitConverter.GetBytes(2).CopyTo(bytes, 40);
+                BitConverter.GetBytes(2048).CopyTo(bytes, 36);
+                File.WriteAllBytes(tmpImg, bytes);
+                Assert(!SafetyGuard.EvaluateActionSafety(bootRequest).Blocked, "Legacy Android boot image uses the header page size");
 
                 var sideload = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                 {
@@ -379,12 +398,45 @@ namespace OpenDFT.Tests
                    "Updater state check matches the exact package name");
 
             TestUpdaterControl();
+            TestBootReports();
             TestDriverService();
             QcnFileTests.Run(Assert);
             TwrpEfsTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
+        }
+
+        private static void TestBootReports()
+        {
+            var props = OutputParsers.ParseGetprop("[ro.product.manufacturer]: [Xiaomi]\n[ro.boot.flash.locked]: [1]\n" +
+                "[ro.oem_unlock_supported]: [1]\n[ro.boot.slot_suffix]: [_b]\n[ro.board.platform]: [test_soc]");
+            string report = DeviceService.BootStatusReport(props);
+            Assert(report.Contains("Bootloader: locked") && report.Contains("Mi Unlock status") &&
+                report.Contains("OEM unlock support: Reported by firmware") && report.Contains("Platform: test_soc"),
+                "Xiaomi OEM support does not imply an unlocked device");
+            Assert(DeviceService.ActiveBootSlot(props) == "b", "Slot suffix normalized");
+            props["ro.boot.vbmeta.device_state"] = "unlocked";
+            Assert(DeviceService.BootLockState(props).StartsWith("Unknown"), "Conflicting boot properties remain unknown");
+            props.Clear();
+            props["ro.product.manufacturer"] = "Other";
+            props["ro.boot.slot"] = "a";
+            props["ro.oem_unlock_supported"] = "0";
+            report = DeviceService.BootStatusReport(props);
+            Assert(report.Contains("Not supported by firmware") && !report.Contains("Mi Unlock") &&
+                report.Contains("Bootloader: Unknown") && report.Contains("Active slot: a"), "Non-Xiaomi support and slot are device specific");
+            props.Clear();
+            props["ro.build.version.sdk"] = "35";
+            report = DeviceService.BootStatusReport(props);
+            Assert(report.Contains("Active slot: Unknown") && report.Contains("OEM unlock support: Unknown"),
+                "Current Android version cannot establish boot features");
+            var listing = new ActionResult { Success = true, Stdout = "boot_a\nboot_b\ninit_boot_b\ninit_boot_backup\nvendor_boot_a\n" };
+            Assert(DeviceService.VisibleBootImages(listing, "a") == "boot_a" &&
+                DeviceService.VisibleBootImages(listing, "b") == "boot_b, init_boot_b", "Only exact boot names from the current slot are shown");
+            listing.Success = false;
+            Assert(DeviceService.VisibleBootImages(listing, "a") == "Unknown", "A failed partition query must not imply a boot target");
+            Assert(DeviceService.VisibleBootImages(new ActionResult { Success = true, Stdout = "Permission denied" }, "Unknown") == "Unknown",
+                "Inaccessible boot layout stays unknown");
         }
 
         private static void TestDriverService()

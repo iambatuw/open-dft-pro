@@ -24,14 +24,40 @@ namespace OpenDFT
             }
         }
 
+        private bool _diagReadMode;
+
+        private GroupBox BuildOperationMode()
+        {
+            var group = CreateDftGroupBox("Operation Mode");
+            group.Margin = new Thickness(0, 0, 0, 5);
+            var grid = CreateTwoColumnBlueGrid();
+            var modes = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            var adb = new RadioButton { Content = "ADB", Margin = new Thickness(4, 2, 12, 2),
+                IsChecked = !_diagReadMode, ToolTip = "Read the selected Android device over ADB." };
+            var diag = new RadioButton { Content = "DIAG", Margin = new Thickness(4, 2, 0, 2),
+                IsChecked = _diagReadMode, ToolTip = "Read the selected Diagnostics COM port." };
+            adb.Checked += (s, e) => _diagReadMode = false;
+            diag.Checked += (s, e) => _diagReadMode = true;
+            modes.Children.Add(adb);
+            modes.Children.Add(diag);
+            grid.Children.Add(modes);
+            var read = AddGridBtn(grid, 0, 1, "Read Info", async () =>
+            {
+                if (diag.IsChecked == true) await ReadRadioDiagAsync(requireDiag: true);
+                else if (adb.IsChecked == true) await ReadFullInfoAdbAsync();
+            }, "\uE946");
+            read.Margin = new Thickness(0);
+            group.Content = grid;
+            return group;
+        }
+
         private void RenderQualcommGeneral()
         {
             var stack = new StackPanel();
+            stack.Children.Add(BuildOperationMode());
             AddProcessPanel(stack, new[] {
-                Tuple.Create("adb_read", "Read Info [adb]"),
-                Tuple.Create("diag_menu", "Enable Diag"),
-                Tuple.Create("diag_read", "Read Info [Diag]"),
                 Tuple.Create("adb_radio", "Network & SIM"),
+                Tuple.Create("diag_menu", "Enable Diag"),
                 Tuple.Create("adb_dis_upd", "Disable MI Update"),
                 Tuple.Create("adb_en_upd", "Enable MI Update"),
                 Tuple.Create("efs_backup", "Backup EFS"),
@@ -80,7 +106,7 @@ namespace OpenDFT
                 Tuple.Create("adb_read", "Read Info"),
                 Tuple.Create("adb_radio", "Network & SIM"),
                 Tuple.Create("adb_parts", "Mounted Partitions"),
-                Tuple.Create("adb_avb", "Bootloader & AVB"),
+                Tuple.Create("adb_dev_settings", "Developer Options"),
                 Tuple.Create("adb_battery", "Battery"),
                 Tuple.Create("adb_foreground", "Foreground App"),
                 Tuple.Create("adb_shot", "Screenshot"),
@@ -91,7 +117,6 @@ namespace OpenDFT
                 Tuple.Create("adb_reb_rec", "Reboot Recovery"),
                 Tuple.Create("adb_reb_side", "Reboot Sideload"),
                 Tuple.Create("adb_drm", "DRM / Widevine"),
-                Tuple.Create("adb_temproot", "Kernel & GKI"),
                 Tuple.Create("ports_scan", "Scan PORT")
             };
             if (!fastboot && _activeBrand == BrandTab.Qualcomm)
@@ -112,7 +137,20 @@ namespace OpenDFT
                 _fastbootTable = new ListView { Height = 220, Visibility = Visibility.Collapsed };
                 stack.Children.Add(_fastbootTable);
             }
+            else stack.Children.Add(BuildBootChecks());
             SetWorkspace(stack, true);
+        }
+
+        private GroupBox BuildBootChecks()
+        {
+            var group = CreateDftGroupBox("Bootloader & Root");
+            var grid = CreateTwoColumnBlueGrid();
+            AddGridBtn(grid, 0, 0, "OEM Unlock Check", async () => await ReadBootloaderAndAvbAsync(), "\uE72E")
+                .ToolTip = "Read OEM unlock support, bootloader state and Verified Boot. No unlock or reset.";
+            AddGridBtn(grid, 0, 1, "Temp Root Check", async () => await RunTempRootAnalysisAsync(), "\uE946")
+                .ToolTip = "Check the active slot, visible boot images, kernel and root access. No image is started.";
+            group.Content = grid;
+            return group;
         }
 
         private async Task ShowFastbootTableAsync(bool slots)
@@ -196,7 +234,7 @@ namespace OpenDFT
 
         private void AddSmartTestButton(Grid grid)
         {
-            var button = AddGridBtn(grid, 1, 0, "Enable Diag", async () => await OpenSmartTestAsync(), "\uE7E8");
+            var button = AddGridBtn(grid, 0, 0, "Enable Diag", async () => await OpenSmartTestAsync(), "\uE7E8");
             button.ToolTip = "Open Smart Test Config. Right-click for the existing root option.";
             var menu = new ContextMenu();
             AddMenuItem(menu, "Smart Test Config", async () => await OpenSmartTestAsync());

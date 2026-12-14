@@ -739,16 +739,15 @@ namespace OpenDFT
             topSplit.Children.Add(leftCard);
 
             var rightToolsStack = new StackPanel();
+            rightToolsStack.Children.Add(BuildOperationMode());
 
             var gbTools = CreateDftGroupBox("Tools");
             gbTools.Margin = new Thickness(0, 4, 0, 0);
             var g1 = CreateTwoColumnBlueGrid();
-            AddGridBtn(g1, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync(), "\uE946");
-            AddGridBtn(g1, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(requireDiag: true), "\uE946");
             AddSmartTestButton(g1);
-            AddGridBtn(g1, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
+            AddGridBtn(g1, 0, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
             var noRootMenu = new ContextMenu();
-            var noRootDiag = AddGridBtn(g1, 2, 0, "Enable Diag(No Root)  ▾", () => noRootMenu.IsOpen = true, "\uE7E8");
+            var noRootDiag = AddGridBtn(g1, 1, 0, "Enable Diag(No Root)  ▾", () => noRootMenu.IsOpen = true, "\uE7E8");
             noRootDiag.ToolTip = "Open Xiaomi hardware tests or use a local helper.";
             noRootMenu.PlacementTarget = noRootDiag;
             noRootMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -772,7 +771,7 @@ namespace OpenDFT
             AddMenuItem(rebootMenu, "Reboot System from Fastboot", async () => await RunGuardedFastbootAction("fastboot_reboot", "Fastboot -> Reboot System"));
             rebootBtn.ContextMenu = rebootMenu;
             rebootBtn.Click += (s, e) => { rebootMenu.PlacementTarget = rebootBtn; rebootMenu.IsOpen = true; };
-            Grid.SetRow(rebootBtn, 2);
+            Grid.SetRow(rebootBtn, 1);
             Grid.SetColumn(rebootBtn, 2);
             g1.Children.Add(rebootBtn);
 
@@ -780,7 +779,7 @@ namespace OpenDFT
             rightToolsStack.Children.Add(gbTools);
 
             var gbTwrp = CreateDftGroupBox("TWRP Mode");
-            gbTwrp.Margin = new Thickness(0, 16, 0, 0);
+            gbTwrp.Margin = new Thickness(0, 5, 0, 0);
             var g2 = CreateTwoColumnBlueGrid();
             var wipe = AddGridBtn(g2, 0, 0, "Wipe EFS", null, "\uE74D");
             var wipeAdb = AddGridBtn(g2, 1, 0, "Wipe EFS(adb) New", null, "\uE74D");
@@ -1280,13 +1279,12 @@ namespace OpenDFT
             var sp = new StackPanel();
             if (_activeBrand == BrandTab.Qualcomm)
             {
+                stack.Children.Add(BuildOperationMode());
                 var tools = CreateTwoColumnBlueGrid();
-                AddGridBtn(tools, 0, 0, "Read Info [adb]", async () => await ReadFullInfoAdbAsync(), "\uE946");
-                AddGridBtn(tools, 0, 1, "Read Info [Diag]", async () => await ReadRadioDiagAsync(true), "\uE946");
                 AddSmartTestButton(tools);
-                AddGridBtn(tools, 1, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
-                AddGridBtn(tools, 2, 0, "Hardware Test (Xiaomi)", async () => await OpenHardwareTestAsync(), "\uE90F");
-                AddGridBtn(tools, 2, 1, "Scan PORT", async () => await RefreshAllConnectionsAsync(false), "\uE721");
+                AddGridBtn(tools, 0, 1, "Enable Diag(new)", async () => await RunGuardedAdbAction("adb_enable_diag_new", "Enable Diag(new)"), "\uE7E8");
+                AddGridBtn(tools, 1, 0, "Hardware Test (Xiaomi)", async () => await OpenHardwareTestAsync(), "\uE90F");
+                AddGridBtn(tools, 1, 1, "Scan PORT", async () => await RefreshAllConnectionsAsync(false), "\uE721");
                 gb.Content = tools;
                 stack.Children.Add(gb);
                 stack.Children.Add(BuildNestedQcnToolView());
@@ -1473,7 +1471,7 @@ namespace OpenDFT
             sp.Children.Add(new TextBlock { Text = "Patched Image (.img) for Temp RAM Boot (fastboot boot):", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 4) });
             var dock = new StackPanel();
             var browse = new Button { Content = "Browse .img", Width = 88, Height = 25, Margin = new Thickness(6, 0, 6, 0), Style = StyleGray, FontSize = 11 };
-            browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Boot / Init_Boot Image (*.img)|*.img" }; if (dlg.ShowDialog() == true) _tempBootImgBox.Text = dlg.FileName; };
+            browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Android boot image with kernel (*.img)|*.img" }; if (dlg.ShowDialog() == true) _tempBootImgBox.Text = dlg.FileName; };
 
             var bootBtn = CreateDftBlueButton("Temp Boot (RAM)", 25);
             bootBtn.Width = 155;
@@ -1514,8 +1512,9 @@ namespace OpenDFT
             {
                 Tuple.Create("adb_read", "Read Info [adb]"),
                 Tuple.Create("fb_read", "Read Info [Fastboot]"),
-                Tuple.Create("adb_temproot", "Analyze Temp Root & GKI"),
-                Tuple.Create("adb_avb", "Check Bootloader & AVB"),
+                Tuple.Create("adb_temproot", "Temp Root Check"),
+                Tuple.Create("adb_avb", "OEM Unlock Check"),
+                Tuple.Create("adb_dev_settings", "Developer Options"),
                 Tuple.Create("adb_radio", "Read Baseband / Telephony"),
                 Tuple.Create("adb_dis_upd", "Disable Update(adb)"),
                 Tuple.Create("adb_battery", "Battery & Charging Telemetry"),
@@ -1623,7 +1622,7 @@ namespace OpenDFT
             var rightStack = new StackPanel();
             var bNet = CreateDftBlueButton("Check Network", 26, "\uE701");
             bNet.Margin = new Thickness(0, 0, 0, 8);
-            bNet.Click += async (s, e) => await ReadRadioDiagAsync();
+            bNet.Click += async (s, e) => await ReadRadioDiagAsync(adbOnly: true);
             rightStack.Children.Add(bNet);
 
             var bDisUpd = CreateDftBlueButton("Disable Update(adb)", 26, "\uE711");
@@ -1971,7 +1970,7 @@ namespace OpenDFT
             switch (selected)
             {
                 case "adb_read": await ReadFullInfoAdbAsync(); break;
-                case "diag_read": await ReadRadioDiagAsync(true); break;
+                case "adb_dev_settings": await OpenDeveloperOptionsAsync(); break;
                 case "diag_menu": await OpenSmartTestAsync(); break;
                 case "efs_backup": await RecoveryEfsAsync(false); break;
                 case "efs_restore": await RecoveryEfsAsync(true); break;
@@ -2227,6 +2226,7 @@ namespace OpenDFT
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             string serial = SelectedAdbSerial();
             if (serial == null) { AppendLog("#D32F2F", "No ADB device connected! Enable USB Debugging first."); return; }
+            if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
 
             var sw = Stopwatch.StartNew();
             StartOperationRaw("Read Information [adb]", isHeader: true);
@@ -2235,6 +2235,7 @@ namespace OpenDFT
             {
                 var info = await Task.Run(() => _service.ReadDeviceDetailedInfo(serial));
                 sw.Stop();
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
 
                 AppendLogField("Brand", info.Brand);
                 AppendLogField("Model", info.Model);
@@ -2841,7 +2842,7 @@ namespace OpenDFT
                                 else
                                 {
                                     detectedPort = ports[0];
-                                    AppendLogRaw(ColBluePrimary, "Diagnostics port detected. Confirm the target with Read Info [Diag].");
+                                    AppendLogRaw(ColBluePrimary, "Diagnostics port detected. Select DIAG in Operation Mode and use Read Info.");
                                 }
                                 break;
                             }
@@ -2860,23 +2861,24 @@ namespace OpenDFT
             _portCombo.SelectedIndex = idx >= 0 ? _fastbootDevices.Count + idx : -1;
         }
 
-        private async Task RunTempRootAnalysisAsync()
+        private async Task OpenDeveloperOptionsAsync()
         {
             if (_isBusy || _isScanning) return;
             string serial = SelectedAdbSerial();
-            if (serial == null) { AppendLog("#D32F2F", "Connect device with ADB to analyze Temp Root / GKI."); return; }
-
-            StartOperationRaw("Analyzing Kernel GKI, Bootloader & Temp Root suitability...");
+            if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
+            StartOperationRaw("Developer Options", true);
             bool complete = false;
             try
             {
-                var report = await Task.Run(() => _service.ReadTempRootAnalysis(serial));
-                AppendLogRaw(ColBluePrimary, "=== Make Root / Temp Root Suitability ===");
-                foreach (var l in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) AppendLogRaw("#222222", l);
-                AppendLogRaw("#1B8A5A", "Operation: Temp Root Check [Success]");
+                var response = await Task.Run(() => _service.ReadRawShellDiagnostic(serial,
+                    "am start -W --user current -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS"));
+                if (_service.IsCancelled || !HasAndroid(serial)) return;
+                if (!OutputParsers.ActivityOpened(response))
+                    throw new IOException("Android did not confirm Developer Options on this device.");
+                AppendLogRaw("#1B8A5A", "Developer Options opened. No settings changed.");
                 complete = true;
             }
-            catch (Exception ex) { AppendLogRaw("#D32F2F", "Temp Root analysis failed: " + ex.Message); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             finally { EndOperation(!complete); }
         }
 
@@ -2947,25 +2949,31 @@ namespace OpenDFT
 
         private async Task BrowseAndTempBootImgAsync()
         {
-            var dlg = new OpenFileDialog { Filter = "Boot / Init_Boot Image (*.img)|*.img" };
+            var dlg = new OpenFileDialog { Filter = "Android boot image with kernel (*.img)|*.img" };
             if (dlg.ShowDialog() == true)
                 await RunGuardedFastbootAction("fastboot_boot_image", "Temp RAM Boot (fastboot boot)", localFile: dlg.FileName);
         }
 
-        private async Task ReadBootloaderAndAvbAsync()
+        private Task ReadBootloaderAndAvbAsync() { return ReadBootReportAsync(false); }
+        private Task RunTempRootAnalysisAsync() { return ReadBootReportAsync(true); }
+
+        private async Task ReadBootReportAsync(bool includeRoot)
         {
             if (_isBusy || _isScanning) return;
             string serial = SelectedAdbSerial();
-            if (serial == null) { AppendLog("#D32F2F", "No ADB device connected."); return; }
-            StartOperationRaw("Bootloader & AVB", true);
+            if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
+            StartOperationRaw(includeRoot ? "Temp Root Check" : "OEM Unlock Check", true);
             bool success = false;
             try
             {
-                var info = await Task.Run(() => _service.ReadDeviceDetailedInfo(serial));
-                AppendLogField("Flash Locked", info.FlashLocked);
-                AppendLogField("Verified Boot", info.VerifiedBootState);
-                AppendLogField("VBMeta State", info.VbmetaState);
-                AppendLogField("Root State", info.RootStatus);
+                var report = await Task.Run(() => includeRoot ? _service.ReadTempRootAnalysis(serial) : _service.ReadBootStatus(serial));
+                if (_service.IsCancelled) return;
+                if (!HasAndroid(serial)) throw new IOException("ADB device selection changed.");
+                foreach (var line in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int separator = line.IndexOf(':');
+                    if (separator > 0) AppendLogField(line.Substring(0, separator), line.Substring(separator + 1).Trim());
+                }
                 success = true;
             }
             catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }

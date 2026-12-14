@@ -76,6 +76,29 @@ namespace OpenDFT
             return trimmed;
         }
 
+        // A standalone init_boot has a ramdisk but no kernel. It cannot serve as a boot image.
+        // Only check the basic Android header and payload bounds, not device compatibility.
+        private static void CheckBootImage(string path)
+        {
+            using (var input = new BinaryReader(File.OpenRead(path)))
+            {
+                byte[] header = input.ReadBytes(48);
+                if (header.Length < 48 || System.Text.Encoding.ASCII.GetString(header, 0, 8) != "ANDROID!")
+                    throw new InvalidDataException("Expected an Android boot image with a kernel.");
+                uint version = BitConverter.ToUInt32(header, 40);
+                uint kernel = BitConverter.ToUInt32(header, 8);
+                if (version > 4) throw new InvalidDataException("Unsupported Android boot header version.");
+                if (kernel == 0) throw new InvalidDataException("No kernel in image. A standalone init_boot cannot be used for Temp Boot.");
+                long page = version >= 3 ? 4096L : BitConverter.ToUInt32(header, 36);
+                if (page < 2048 || page > 65536 || (page & (page - 1)) != 0)
+                    throw new InvalidDataException("Invalid boot image page size.");
+                uint ramdisk = BitConverter.ToUInt32(header, version >= 3 ? 12 : 16);
+                long end = page + kernel;
+                if (ramdisk > 0) end = ((end + page - 1) / page) * page + ramdisk;
+                if (end > input.BaseStream.Length) throw new InvalidDataException("Truncated boot image.");
+            }
+        }
+
         public static CommandPreview EvaluateActionSafety(SafeActionRequest req)
         {
             if (req == null)
@@ -293,10 +316,11 @@ namespace OpenDFT
 
                     case "fastboot_boot_image":
                         string bootImgPath = ValidateLocalFilePath(req.LocalFilePath, ".img");
+                        CheckBootImage(bootImgPath);
                         preview.Args.Add("boot");
                         preview.Args.Add(bootImgPath);
-                        preview.Risk = ActionRiskLevel.Medium;
-                        preview.Warning = "TEMP BOOT (RAM Only): Temporarily boots this patched/recovery .img in memory without overwriting flash partitions. Rebooting restores stock boot.";
+                        preview.Risk = ActionRiskLevel.High;
+                        preview.Warning = "Boot a local image on the selected device. Only the header and basic sizes were checked. An incompatible image can fail to boot. Code in the image can modify your data.";
                         break;
 
                     case "fastboot_set_active":

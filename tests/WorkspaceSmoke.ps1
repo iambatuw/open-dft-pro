@@ -124,7 +124,8 @@ try {
     $type.GetField('_activeNestedTab',$flags).SetValue($window,'QCN Tool')
     $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
     $view = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
-    $tools = $view.Children[0].Children[1].Children[0].Content.Children
+    $right = $view.Children[0].Children[1].Children
+    $tools = $right[1].Content.Children
     $actions = $view.Children[1].Children[1].Child.Content.Children[1].Children
     $log = $type.GetField('_logBox',$flags).GetValue($window).Document
     $offlineChecks = 0
@@ -136,27 +137,42 @@ try {
         if (!$message.Contains($expected)) { throw "Unexpected offline behavior for $label" }
         $script:offlineChecks++
     }
-    Test-OfflineButton $tools[0] 'Read Info [adb]' 'No ADB device'
-    Test-OfflineButton $tools[1] 'Read Info [Diag]' 'Scan PORT'
-    Test-OfflineButton $tools[2] 'Enable Diag' 'authorized ADB device'
-    if ($tools[2].ContextMenu.Items[0].Header -ne 'Smart Test Config') { throw 'Direct Smart Test entry missing' }
+    function Test-OperationMode($group, $diagFirst) {
+        if ($group.Header.Text -ne 'Operation Mode') { throw 'Operation Mode missing' }
+        $choices = $group.Content.Children[0].Children
+        $read = $group.Content.Children[1]
+        if ($choices.Count -ne 2 -or $choices[0].Content -ne 'ADB' -or $choices[1].Content -ne 'DIAG' -or
+            $choices[1].IsChecked -ne $diagFirst -or $choices[0].IsChecked -eq $diagFirst) { throw 'Wrong read mode' }
+        $choices[0].IsChecked = $true
+        Test-OfflineButton $read 'Read Info' 'No ADB device'
+        $choices[1].IsChecked = $true
+        if ($choices[0].IsChecked) { throw 'Read modes must be exclusive' }
+        Test-OfflineButton $read 'Read Info' 'Scan PORT'
+    }
+    Test-OperationMode $right[0] $false
+    Test-OfflineButton $tools[0] 'Enable Diag' 'authorized ADB device'
+    if ($tools[0].ContextMenu.Items[0].Header -ne 'Smart Test Config') { throw 'Direct Smart Test entry missing' }
     Test-OfflineButton $actions[0] 'READ QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[2] 'WRITE QCN' 'Diagnostics COM port'
     Test-OfflineButton $actions[3] 'Compare with phone' 'Diagnostics COM port'
-    $twrp = $view.Children[0].Children[1].Children[1].Content.Children
+    $twrp = $right[2].Content.Children
     if ($twrp[0].IsEnabled -or $twrp[1].IsEnabled) { throw 'Unverified EFS reset enabled' }
     Test-OfflineButton $twrp[3] 'Backup EFS' 'TWRP recovery'
     Test-OfflineButton $twrp[5] 'Restore EFS' 'TWRP recovery'
-    $cit = $tools[4].ContextMenu.Items[0]
+    $cit = $tools[2].ContextMenu.Items[0]
     if ($cit.Header -ne 'Hardware Test (CIT)') { throw 'Hardware test shortcut missing' }
     $log.Blocks.Clear()
     $cit.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
     if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('authorized ADB device')) { throw 'Hardware test needs authorized ADB' }
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Qualcomm)
+    $type.GetField('_activeSubTab',$flags).SetValue($window,'Diag & QCN')
+    $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+    Test-OperationMode $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content.Children[0] $true
     foreach ($tool in 'General','Adb Toolkit','Fastboot Toolkit') {
         $type.GetField('_activeSubTab',$flags).SetValue($window,$tool)
         $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
         $workspace = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+        $start = if ($tool -eq 'General') { $workspace.Children[2] } else { $workspace.Children[1] }
         $ops = $type.GetField('_radioOps',$flags).GetValue($window)
         if ($tool -ne 'Fastboot Toolkit') {
             foreach ($key in 'efs_backup','efs_restore','efs_verify','adb_dis_upd','adb_en_upd') {
@@ -165,19 +181,23 @@ try {
             foreach ($key in 'efs_backup','efs_restore','adb_dis_upd','adb_en_upd') {
                 $ops[$key].IsChecked = $true
                 $expected = if ($key.StartsWith('efs_')) { 'TWRP recovery' } else { 'authorized ADB' }
-                Test-OfflineButton $workspace.Children[1] 'Start' $expected
+                Test-OfflineButton $start 'Start' $expected
             }
-            $ops['adb_read'].IsChecked = $true
         }
         if ($tool -eq 'General') {
-            $ops['diag_read'].IsChecked = $true
-            Test-OfflineButton $workspace.Children[1] 'Start' 'Scan PORT'
+            Test-OperationMode $workspace.Children[0] $true
             $ops['diag_menu'].IsChecked = $true
-            Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'
+            Test-OfflineButton $start 'Start' 'authorized ADB'
             $ops['adb_props'].IsChecked = $true
-            Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'
+            Test-OfflineButton $start 'Start' 'authorized ADB'
         } elseif ($tool -eq 'Adb Toolkit') {
             if ($ops.ContainsKey('fb_read') -or !$ops.ContainsKey('adb_reb_side')) { throw 'Wrong ADB actions' }
+            $checks = $workspace.Children[2].Content.Children
+            Test-OfflineButton $checks[0] 'OEM Unlock Check' 'authorized ADB'
+            Test-OfflineButton $checks[1] 'Temp Root Check' 'authorized ADB'
+            $ops['adb_dev_settings'].IsChecked = $true
+            Test-OfflineButton $start 'Start' 'authorized ADB'
+            $ops['adb_read'].IsChecked = $true
             Test-OfflineButton $workspace.Children[1] 'Start' 'No ADB device'
             $ops['adb_radio'].IsChecked = $true
             Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'

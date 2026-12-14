@@ -17,10 +17,10 @@
   - **Huawei** altında `MediaTek` ve `HiSilicon` ortak servis görünümünü kullanır. `Service EDL` 9008 portunu tarar ve yerel rawprogram XML dosyalarını listeler.
   - **Unisoc** altında USB port taraması ve PAC başlığı, dosya tablosu ve CRC kontrolleri bulunur. Samsung paketleri için TAR yapısı ve desteklenen `.tar.md5` son ekleri denetlenir. Bu kontroller imzayı veya model uyumunu doğrulamaz.
   - **Oppo/Realme**, **Vivo**, **Rockchip** ve **Google(pixel)** ortak ADB ve Fastboot araçlarını kullanır. Kullanılabilir işlemler sekmeye göre değişir.
-- **Temizlenmiş `Read Info [adb]` & `Read Info [Diag]` Çıktısı**:
+- **Operation Mode** — Xiaomi Special, Qualcomm General ve Qualcomm Diag & QCN ekranlarında `ADB` veya `DIAG` seçip `Read Info` düğmesine basın. Varsayılan ADB'dir. Seçim oturum içinde bu üç ekran arasında korunur. Yalnızca yanındaki okuma düğmesini etkiler. QCN, EFS ve diğer işlemler kendi bağlantı koşullarını kullanır.
   - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
   - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
-  - Qualcomm DIAG COM portunda sürüm sorgusu yerel C# HDLC/CRC-16 koduyla yapılır; ADB radyo özeti ayrıca gösterilir.
+  - DIAG seçilince yalnızca seçili Diagnostics COM portu sorgulanır. Port bulunamazsa ADB'ye geçilmez. ADB radyo özetini `Network & SIM` ile okuyabilirsiniz.
 - **Xiaomi Fastboot** — `Services` ekranından bilgi okuma, yeniden başlatma, slot seçimi ve ayrı recovery bölümü olan cihazlarda recovery imajı seçimi yapılır. `Factory reset` kullanıcı verilerini siler. `Fastboot Flash` ana klasör ve `images/` içeriğini birlikte listeler. Tek bir desteklenen `.img` seçilip onaylanabilir. PORT listesinden Fastboot cihazı seçilmelidir.
 - **Adb Toolkit** — Android açıkken yetkilendirilmiş ADB cihazından ağ, pil, ön plandaki uygulama ve bağlı dosya sistemleri okunabilir. Yeniden başlatma hedefleri arasında recovery, bootloader, fastbootd ve sideload bulunur.
 - **Fastboot Toolkit** — PORT listesinden Fastboot cihazını seçin. `Partition Manager` ve `Slot Status` yalnızca cihazın bildirdiği bölüm boyutlarını, türlerini ve slot durumlarını gösterir. Eksik bilgiler tahmin edilmez.
@@ -41,8 +41,9 @@
 - **Verify EFS Backup** seçeneği Qualcomm General, Qualcomm Adb Toolkit ve Xiaomi Adb Services ekranlarında bulunur. Yedeği oluşturan Windows hesabında `.ab` dosyasını seçin. Aynı dizindeki `.ab.binding` kaydıyla SHA-256 karşılaştırması yapılır. Bu kontrol telefon gerektirmez. Arşivin bağlı telefona uygunluğu ayrıca geri yükleme sırasında denetlenir.
 - **Xiaomi güncelleyici kontrolü** — `Disable MI Update` ve `Disable Update(adb)` onaydan sonra `com.android.updater` paketini kullanıcı 0 için devre dışı bırakmayı dener. Sistem işlemi `SecurityException` ile reddederse kullanıcı 0 için kaldırmayı deneyebilir. Zaman aşımı veya durum doğrulama hatasında kaldırma yapılmaz. Güncelleyici kapalıyken güvenlik güncellemeleri kaçırılabilir. `Enable MI Update` ve `Enable Update(adb)` paketi yeniden etkinleştirir.
 - **Windows USB Sürücü Kurulumu (`Install Drivers ▾`)**: Yerel `.inf` veya `.zip` sürücü paketlerini (`usb_driver_r13-windows.zip` gibi) güvenli biçimde ayıklayıp `pnputil.exe /add-driver ... /install` (UAC onayı ile) kurar ve WMI üzerinden sürücüsü eksik (`ConfigManagerErrorCode != 0`) USB aygıtlarını tarar. Üçüncü taraf sürücü ikili dosyaları depoya gömülmez.
-- **Temp Root & Make Root Analizi (`Auto with adb`)**:
-  - Kernel sürümü (`uname -r`), Android GKI sürüm işareti, mevcut `init_boot` bölümü, aktif slot ve Bootloader kilit durumunu gösterir. Android sürümünden tek başına `init_boot` varlığı veya KernelSU/APatch/Magisk uyumluluğu çıkarılmaz. Kullanıcının seçtiği uyumlu `.img` dosyası için, cihaz destekliyorsa, `fastboot boot <.img>` ile RAM üzerinden geçici başlatma yapılabilir.
+- **Adb Toolkit → Bootloader & Root** — `OEM Unlock Check` seçili cihazın bildirdiği desteği, kilit durumunu ve Verified Boot bilgilerini gösterir. Destek bilgisi kullanıcı iznini veya üretici onayını doğrulamaz. `Developer Options` telefonun geliştirici seçeneklerini açmayı dener. Hiçbir ayarı değiştirmez.
+- **Temp Root Check** — Çekirdek, mevcut root erişimi, slot ve görülebilen boot bölümlerini kontrol eder. Root yöneticisi telefonda izin isteyebilir. Çelişkili ya da okunamayan kilit bilgisi `Unknown` görünür. Bu kontrol root vermez ve kilit açmaz.
+- **Make Root → Temp Boot (RAM)** — Cihazın Fastboot üzerinden kilidi açık raporlaması ve uyumlu bir Android boot imajı gerekir. Başlık, çekirdek varlığı ve temel dosya sınırları denetlenir. Tek başına çekirdek içermeyen `init_boot` reddedilir. Kontroller imzanın, model uyumunun veya geçici başlatma desteğinin garantisi değildir.
 
 ---
 
