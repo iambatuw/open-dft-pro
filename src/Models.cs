@@ -246,6 +246,8 @@ namespace OpenDFT
 
     public sealed class FirmwarePartEntry
     {
+        public string Lun { get; set; }
+        public string Source { get; set; }
         public string PartitionName { get; set; }
         public string FileName { get; set; }
         public string TypeOrSector { get; set; }

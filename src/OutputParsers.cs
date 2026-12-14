@@ -312,14 +312,15 @@ namespace OpenDFT
                 if (line.StartsWith("(bootloader)", StringComparison.OrdinalIgnoreCase))
                     line = line.Substring(12).Trim();
 
-                int idx = line.IndexOf(':');
-                if (idx <= 0) continue;
+                var match = Regex.Match(line, @"^([A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?)\s*:\s*(\S.*)$");
+                if (!match.Success) continue;
 
-                string key = line.Substring(0, idx).Trim();
-                string val = line.Substring(idx + 1).Trim();
+                string key = match.Groups[1].Value;
+                string val = match.Groups[2].Value;
                 if (string.IsNullOrEmpty(key) ||
                     key.Equals("all", StringComparison.OrdinalIgnoreCase) ||
-                    key.StartsWith("Finished. Total time", StringComparison.OrdinalIgnoreCase))
+                    Regex.IsMatch(key, @"^(?:error|warning|fastboot|failed|info)(?:$|:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+                    key.Equals("finished", StringComparison.OrdinalIgnoreCase))
                     continue;
                 info.RawVars[key] = val;
             }
@@ -335,6 +336,30 @@ namespace OpenDFT
             return info;
         }
 
+        internal static List<string[]> FastbootRows(FastbootInfo info, bool slots)
+        {
+            string[] fields = slots ? new[] { "slot-successful", "slot-unbootable", "slot-retry-count" }
+                : new[] { "partition-size", "partition-type", "is-logical" };
+            var rows = new SortedDictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in info.RawVars)
+            {
+                int split = pair.Key.IndexOf(':');
+                if (split < 1) continue;
+                string field = pair.Key.Substring(0, split);
+                int column = Array.FindIndex(fields, f => f.Equals(field, StringComparison.OrdinalIgnoreCase));
+                if (column < 0) continue;
+                string name = pair.Key.Substring(split + 1);
+                if (!rows.ContainsKey(name)) rows.Add(name, new[] { name, "-", "-", "-" });
+                string value = pair.Value;
+                ulong size;
+                if (!slots && column == 0 && value.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
+                    ulong.TryParse(value.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out size))
+                    value = size.ToString("N0");
+                rows[name][column + 1] = value;
+            }
+            return rows.Values.ToList();
+        }
+
         public static List<PartitionInfo> ParseDfPartitions(string output)
         {
             var list = new List<PartitionInfo>();
@@ -346,7 +371,7 @@ namespace OpenDFT
                 string line = raw.Trim();
                 if (line.StartsWith("Filesystem", StringComparison.OrdinalIgnoreCase)) continue;
                 var parts = Regex.Split(line, @"\s+");
-                if (parts.Length < 6) continue;
+                if (parts.Length < 6 || !Regex.IsMatch(parts[4], @"^\d+%$")) continue;
                 list.Add(new PartitionInfo
                 {
                     Filesystem = parts[0],
@@ -358,6 +383,65 @@ namespace OpenDFT
                 });
             }
             return list;
+        }
+
+        internal static string ForegroundPackage(string output)
+        {
+            foreach (string line in (output ?? "").Split('\n'))
+            {
+                var m = Regex.Match(line, @"^\s*(?:mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp)\s*[:=].*?\s([a-zA-Z0-9_.]+)/[\w.$]+");
+                if (m.Success) return m.Groups[1].Value;
+            }
+            return null;
+        }
+
+        internal static bool ActivityOpened(ActionResult result)
+        {
+            if (result == null || !result.Success) return false;
+            string output = result.Stdout + "\n" + result.Stderr;
+            return Regex.IsMatch(output, @"(?im)^\s*Status:\s*ok\s*$") &&
+                !Regex.IsMatch(output, @"(?i)Error:|Exception|Permission Denial|unable to resolve|Error type", RegexOptions.CultureInvariant);
+        }
+
+        internal static List<KeyValuePair<string, string>> InspectOta(string path)
+        {
+            var data = new List<KeyValuePair<string, string>>();
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(path))
+            {
+                var payload = zip.GetEntry("payload.bin");
+                var script = zip.GetEntry("META-INF/com/google/android/update-binary");
+                var metadata = zip.GetEntry("META-INF/com/android/metadata");
+                if (payload != null)
+                {
+                    using (var stream = payload.Open())
+                        foreach (byte b in new byte[] { 67, 114, 65, 85 })
+                            if (stream.ReadByte() != b) throw new InvalidDataException("Invalid OTA payload header.");
+                    data.Add(new KeyValuePair<string, string>("Package", "A/B OTA"));
+                }
+                else if (script != null && script.Length > 0) data.Add(new KeyValuePair<string, string>("Package", "Recovery ZIP"));
+                else throw new InvalidDataException("No OTA payload or recovery updater found.");
+                if (metadata == null) return data;
+                if (metadata.Length > 65536) throw new InvalidDataException("OTA metadata is too large.");
+                using (var reader = new StreamReader(metadata.Open()))
+                {
+                    char[] buffer = new char[65537];
+                    int length = reader.ReadBlock(buffer, 0, buffer.Length);
+                    if (length == buffer.Length) throw new InvalidDataException("OTA metadata is too large.");
+                    foreach (var line in new string(buffer, 0, length).Split('\n'))
+                    {
+                        var pair = line.Trim().Split(new[] { '=' }, 2);
+                        if (pair.Length != 2 || pair[1].Length > 512) continue;
+                        switch (pair[0])
+                        {
+                            case "pre-device": data.Add(new KeyValuePair<string,string>("Device", pair[1])); break;
+                            case "post-build-incremental": data.Add(new KeyValuePair<string,string>("Build", pair[1])); break;
+                            case "post-security-patch-level": data.Add(new KeyValuePair<string,string>("Security patch", pair[1])); break;
+                            case "post-sdk-level": data.Add(new KeyValuePair<string,string>("SDK", pair[1])); break;
+                        }
+                    }
+                }
+            }
+            return data;
         }
 
         public static List<PackageInfo> ParsePackageList(string output, bool isSystem, bool isDisabled)
@@ -381,12 +465,31 @@ namespace OpenDFT
             return list;
         }
 
+        internal static List<FirmwarePartEntry> LoadPartitionTables(string[] paths, bool scatter)
+        {
+            var entries = new List<FirmwarePartEntry>();
+            long total = 0;
+            foreach (var path in paths)
+            {
+                total += new FileInfo(path).Length;
+                if (total > 32 * 1024 * 1024) throw new InvalidDataException("Select at most 32 MB of partition tables.");
+                string content = File.ReadAllText(path);
+                var table = scatter ? ParseMtkScatterFile(content) : ParseQualcommRawprogramXml(content);
+                if (table.Count == 0) throw new InvalidDataException("No partitions in " + Path.GetFileName(path));
+                foreach (var item in table) item.Source = Path.GetFileName(path);
+                entries.AddRange(table);
+            }
+            return entries;
+        }
+
         public static List<FirmwarePartEntry> ParseQualcommRawprogramXml(string xmlContent)
         {
             var list = new List<FirmwarePartEntry>();
             if (string.IsNullOrWhiteSpace(xmlContent)) return list;
 
-            var doc = XDocument.Parse(xmlContent);
+            XDocument doc;
+            var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null };
+            using (var reader = System.Xml.XmlReader.Create(new StringReader(xmlContent), settings)) doc = XDocument.Load(reader);
             foreach (var el in doc.Descendants("program"))
             {
                 string label = (string)el.Attribute("label") ?? "-";
@@ -397,8 +500,9 @@ namespace OpenDFT
                 {
                     PartitionName = label,
                     FileName = string.IsNullOrEmpty(file) ? "(none)" : file,
-                    TypeOrSector = "Sector " + sector,
-                    SizeOrSectors = numSec + " sectors"
+                    Lun = (string)el.Attribute("physical_partition_number") ?? "-",
+                    TypeOrSector = sector,
+                    SizeOrSectors = numSec
                 });
             }
             return list;

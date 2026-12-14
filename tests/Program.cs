@@ -33,6 +33,18 @@ namespace OpenDFT.Tests
             Assert(threwSerial, "SanitizeSerial rejects shell injection");
 
             Assert(SafetyGuard.ValidatePackageName("com.whatsapp") == "com.whatsapp", "ValidatePackageName valid");
+            var rebootSide = SafetyGuard.EvaluateActionSafety(new SafeActionRequest {
+                Mode = ActionTargetMode.Adb, ActionId = "adb_reboot_sideload", Serial = "TEST" });
+            Assert(!rebootSide.Blocked && string.Join(" ", rebootSide.Args) == "-s TEST reboot sideload", "Sideload reboot targets the selected device without an upload");
+            Assert(OutputParsers.ForegroundPackage("topResumedActivity=ActivityRecord{0 u0 org.example/.Test t1}") == "org.example", "Foreground activity package");
+            Assert(OutputParsers.ForegroundPackage("mCurrentFocus=Window{123 u0 org.example.alt/org.example.Main}") == "org.example.alt", "Foreground window fallback");
+            Assert(OutputParsers.ForegroundPackage("Inactive: org.example/.Other") == null, "Ignore history entries");
+            Assert(OutputParsers.ActivityOpened(new ActionResult { Success = true, Stdout = "Starting: Intent\nStatus: ok\nComplete" }), "Hardware test launch acknowledgement");
+            Assert(!OutputParsers.ActivityOpened(new ActionResult { Success = true, Stdout = "Status: ok", Stderr = "Error: unable to resolve Intent" }), "Unresolved activity is not success");
+            Assert(!OutputParsers.ActivityOpened(new ActionResult { Success = true, Stdout = "Status: timeout" }), "Activity timeout is not success");
+            Assert(OutputParsers.ParseDfPartitions("df: /system devices failed to load data").Count == 0, "Partition scan ignores diagnostic text");
+            var compactVars = OutputParsers.ParseFastbootGetvarAll("TEST", "(bootloader)product:example\n(bootloader)partition-size:boot_a:0x100\nfastboot: error: not found\nWARNING: slow device\n");
+            Assert(compactVars.RawVars.Count == 2 && compactVars.Product == "example" && compactVars.RawVars["partition-size:boot_a"] == "0x100", "Compact getvar output and fastboot errors");
 
             bool threwPkg = false;
             try { SafetyGuard.ValidatePackageName("com.bad;rm"); } catch { threwPkg = true; }
@@ -296,6 +308,17 @@ namespace OpenDFT.Tests
             var fbVars = OutputParsers.ParseFastbootGetvarAll("A51FB9C9", "(bootloader) product: sunstone\n(bootloader) unlocked: no\nall:\nFinished. Total time: 0.012s\n");
             Assert(fbVars.Product == "sunstone" && fbVars.BootloaderUnlocked == "no" && !fbVars.RawVars.ContainsKey("all") && !fbVars.RawVars.ContainsKey("Finished. Total time"),
                 "ParseFastbootGetvarAll filters fastboot summary lines");
+            var partitionVars = OutputParsers.ParseFastbootGetvarAll("TEST", "(bootloader) partition-size:boot_a: 0x1000\n(bootloader) partition-type:system_a: ext4\n(bootloader) has-slot:boot: yes\n(bootloader) slot-successful:a: yes\nFAILED (remote: 'unknown command')\nerror: device disconnected\nFinished. Total time: 0.1s\n");
+            Assert(partitionVars.RawVars.Count == 4 && partitionVars.RawVars["partition-size:boot_a"] == "0x1000" && partitionVars.RawVars["partition-type:system_a"] == "ext4" && partitionVars.RawVars["has-slot:boot"] == "yes" && partitionVars.RawVars["slot-successful:a"] == "yes", "Fastboot variables retain compound keys and reject errors");
+            Assert(OutputParsers.ParseFastbootGetvarAll("TEST", "FAILED (remote: 'unknown command')\nerror: device disconnected\n").RawVars.Count == 0, "Fastboot errors are not variables");
+            partitionVars.RawVars["partition-type:boot_a"] = "raw";
+            partitionVars.RawVars["is-logical:system_a"] = "yes";
+            partitionVars.RawVars["slot-retry-count:a"] = "3";
+            var partitions = OutputParsers.FastbootRows(partitionVars, false);
+            var health = OutputParsers.FastbootRows(partitionVars, true);
+            Assert(partitions.Count == 2 && partitions[0][0] == "boot_a" && partitions[0][1] == 4096.ToString("N0") &&
+                partitions[0][2] == "raw" && partitions[1][3] == "yes", "Merge Fastboot partition values and convert hexadecimal size");
+            Assert(health.Count == 1 && string.Join(" ", health[0]) == "a yes - 3", "Only reported Fastboot slot fields are shown");
 
             Assert(DeviceService.PackageListContains("package:com.android.updater\r\n", "com.android.updater") &&
                    !DeviceService.PackageListContains("package:com.android.updater.evil\r\n", "com.android.updater") &&
@@ -319,6 +342,36 @@ namespace OpenDFT.Tests
             {
                 string srcDir = Path.Combine(dir, "src");
                 Directory.CreateDirectory(srcDir);
+                string table0 = Path.Combine(dir, "rawprogram0.xml");
+                string table1 = Path.Combine(dir, "rawprogram1.xml");
+                File.WriteAllText(table0, "<data><program label='system' physical_partition_number='0'/></data>");
+                File.WriteAllText(table1, "<data><program label='boot' physical_partition_number='1'/></data>");
+                var tables = OutputParsers.LoadPartitionTables(new[] { table0, table1 }, false);
+                Assert(tables.Count == 2 && tables[0].Lun == "0" && tables[1].Lun == "1" && tables[1].Source == "rawprogram1.xml", "EDL combines partition files and preserves LUN and source");
+                File.WriteAllText(table1, "<data/>");
+                bool invalid = false;
+                try { OutputParsers.LoadPartitionTables(new[] { table0, table1 }, false); }
+                catch (InvalidDataException) { invalid = true; }
+                Assert(invalid, "Empty XML aborts entire selection");
+                invalid = false;
+                try { OutputParsers.ParseQualcommRawprogramXml("<!DOCTYPE data [<!ENTITY e 'demo'>]><data/>"); }
+                catch (System.Xml.XmlException) { invalid = true; }
+                Assert(invalid, "Reject rawprogram DTD");
+                string ota = Path.Combine(dir, "test-ota.zip");
+                using (var zip = ZipFile.Open(ota, ZipArchiveMode.Create))
+                {
+                    using (var payload = new BinaryWriter(zip.CreateEntry("payload.bin").Open()))
+                        payload.Write(new byte[] { 67, 114, 65, 85, 0 });
+                    using (var metadata = new StreamWriter(zip.CreateEntry("META-INF/com/android/metadata").Open()))
+                        metadata.Write("pre-device=test\npost-build-incremental=123\npost-security-patch-level=2026-01-01\nother=hidden");
+                }
+                var fields = OutputParsers.InspectOta(ota);
+                Assert(fields.Count == 4 && fields[1].Value == "test" && fields[2].Value == "123", "OTA metadata fields");
+                using (var zip = ZipFile.Open(ota, ZipArchiveMode.Update)) zip.GetEntry("payload.bin").Delete();
+                invalid = false;
+                try { OutputParsers.InspectOta(ota); }
+                catch (InvalidDataException) { invalid = true; }
+                Assert(invalid, "Metadata alone is not an OTA package");
                 string testApk = Path.Combine(dir, "split.apk");
                 File.WriteAllText(testApk, "incomplete");
                 Assert(!DeviceService.HasApkManifest(testApk), "APK backup rejects broken archive");

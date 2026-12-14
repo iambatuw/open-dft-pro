@@ -118,6 +118,13 @@ namespace OpenDFT
                         preview.Warning = "Device will reboot into Fastboot / Bootloader mode.";
                         break;
 
+                    case "adb_reboot_sideload":
+                        preview.Args.Add("reboot");
+                        preview.Args.Add("sideload");
+                        preview.Risk = ActionRiskLevel.Medium;
+                        preview.Warning = "Reboot into recovery sideload mode. No package will be sent.";
+                        break;
+
                     case "adb_reboot_fastbootd":
                         preview.Args.Add("reboot");
                         preview.Args.Add("fastboot");

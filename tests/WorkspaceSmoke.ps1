@@ -72,6 +72,30 @@ try {
     if ($twrp[0].IsEnabled -or $twrp[1].IsEnabled) { throw 'Unverified EFS reset enabled' }
     Test-OfflineButton $twrp[3] 'Backup EFS' 'TWRP recovery'
     Test-OfflineButton $twrp[5] 'Restore EFS' 'TWRP recovery'
+    $cit = $tools[4].ContextMenu.Items[0]
+    if ($cit.Header -ne 'Hardware Test (CIT)') { throw 'Hardware test shortcut missing' }
+    $log.Blocks.Clear()
+    $cit.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+    if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('authorized ADB device')) { throw 'Hardware test needs authorized ADB' }
+    $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Qualcomm)
+    foreach ($tool in 'Adb Toolkit','Fastboot Toolkit') {
+        $type.GetField('_activeSubTab',$flags).SetValue($window,$tool)
+        $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+        $workspace = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+        $ops = $type.GetField('_radioOps',$flags).GetValue($window)
+        if ($tool -eq 'Adb Toolkit') {
+            if ($ops.ContainsKey('fb_read') -or !$ops.ContainsKey('adb_reb_side')) { throw 'Wrong ADB actions' }
+            Test-OfflineButton $workspace.Children[1] 'Start' 'No ADB device'
+            $ops['adb_radio'].IsChecked = $true
+            Test-OfflineButton $workspace.Children[1] 'Start' 'authorized ADB'
+        } else {
+            if ($ops.ContainsKey('adb_read') -or !$ops.ContainsKey('fb_reb_rec')) { throw 'Wrong Fastboot actions' }
+            foreach ($key in 'fb_read','fb_parts','fb_slots') {
+                $ops[$key].IsChecked = $true
+                Test-OfflineButton $workspace.Children[1] 'Start' 'Fastboot device'
+            }
+        }
+    }
     $progress = $type.GetField('_progressText',$flags).GetValue($window)
     foreach ($failed in $true,$false) {
         $type.GetMethod('StartOperationRaw',$flags).Invoke($window,@('Test',$false))
@@ -106,8 +130,14 @@ try {
     if ($mi.Children[2].Visibility -ne 'Collapsed') { throw 'ZIP picker visible before choosing sideload' }
     $mi.Children[0].Children[5].IsChecked = $true
     if ($mi.Children[2].Visibility -ne 'Visible') { throw 'ZIP picker missing for sideload' }
+    $mi.Children[0].Children[9].IsChecked = $true
+    if ($mi.Children[2].Visibility -ne 'Visible') { throw 'ZIP picker missing for OTA inspection' }
+    Test-OfflineButton $mi.Children[3] 'Start' 'Select an OTA ZIP'
+    $mi.Children[0].Children[8].IsChecked = $true
+    if ($mi.Children[2].Visibility -ne 'Collapsed') { throw 'ZIP picker visible for reboot' }
     $qcn = $type.GetMethod('BuildNestedQcnToolView',$flags).Invoke($window,@())
     $options = $qcn.Content.Children[0].Children
+    if (($options[3].Items -join ',') -ne 'Default,SIM 1,SIM 2') { throw 'Unexpected QCN profile labels' }
     $options[2].IsChecked = $true
     if ($options[1].IsChecked) { throw 'Overlapping QCN filters' }
     $options[1].IsChecked = $true
@@ -125,7 +155,36 @@ try {
     if ($buttons[2].IsEnabled) { throw 'Backup enabled with empty selection' }
     $list.SelectedIndex = 0
     if ($buttons[2].Content -ne 'Backup APK' -or !$buttons[3].IsEnabled) { throw 'Single APK selection failed' }
-    Write-Output "Passed $count WPF layout checks, 7 offline button checks, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS controls and APK multi-select."
+    $adb = [OpenDFT.AdbDevice]::new()
+    $adb.Serial = 'TEST'
+    $type.GetField('_adbDevices',$flags).GetValue($window).Add($adb)
+    $adbCombo = $type.GetField('_adbCombo',$flags).GetValue($window)
+    $null = $adbCombo.Items.Add('TEST')
+    $adbCombo.SelectedIndex = 0
+    $canRun = $type.GetMethod('SupportsAdbAction',$flags)
+    foreach ($state in 'device','recovery','sideload','offline','unauthorized') {
+        $adb.State = $state
+        if ($canRun.Invoke($window,@('adb_sideload_zip')) -ne ($state -eq 'sideload')) { throw "Bad sideload gate for $state" }
+        if ($canRun.Invoke($window,@('adb_reboot_system')) -ne ($state -in 'device','recovery')) { throw "Bad reboot gate for $state" }
+    }
+    $adb.State = 'device'
+    $type.GetField('_packageDevice',$flags).SetValue($window,'TEST')
+    $cache = $type.GetField('_cachedPackages',$flags).GetValue($window)
+    foreach ($name in 'org.user','org.system','org.disabled') {
+        $item = [OpenDFT.PackageInfo]::new()
+        $item.PackageName = $name
+        $item.IsSystem = $name -eq 'org.system'
+        $item.IsDisabled = $name -eq 'org.disabled'
+        $cache.Add($item)
+    }
+    $filter = $type.GetField('_packageType',$flags).GetValue($window)
+    foreach ($i in 1,2,3,0) {
+        $filter.SelectedIndex = $i
+        if ($list.Items.Count -ne @(3,2,1,1)[$i]) { throw "Wrong package filter $i" }
+    }
+    $type.GetField('_pkgFilterBox',$flags).GetValue($window).Text = 'disabled'
+    if ($list.Items.Count -ne 1 -or $list.Items[0] -ne 'org.disabled [DISABLED]') { throw 'Package search mismatch' }
+    Write-Output "Passed $count WPF layout checks, 13 offline button checks, CIT menu, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
 } finally {
     $window.Close()
 }

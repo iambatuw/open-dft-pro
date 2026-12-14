@@ -5,6 +5,10 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | Görünüm / işlem | Mevcut uygulama | Canlı cihazla doğrulama |
 | --- | --- | --- |
 | `Read Info [adb]` | `getprop`, pil, depolama ve diğer ADB okumalarını özetler | Gerekli |
+| `Hardware Test (CIT)` | Sistem paketi için normal uygulama girişini dener, kullanılamıyorsa Android'in Telefon hakkında ekranını ister. Portun görünmesi ayrıca kontrol edilir. | Xiaomi 14 Pro ve Smart Test Config menüsü doğrulanmadı. |
+| `EDL Service` | Windows 9008 aygıtlarını listeler ve yerel XML dosyalarından aranabilir bölüm tablosu oluşturur. | Çoklu XML, LUN ve hatalı dosya örnekleriyle test edildi. EDL bellek erişimi uygulanmadı. |
+| `Fastboot Toolkit` | [Fastboot ve fastbootd](https://source.android.com/docs/core/architecture/bootloader/fastbootd) yanıtları ayrıştırılır. Bölüm ve slot bilgileri ayrı gösterilir. | Örnek çıktı, hata ve eksik alan senaryoları çevrimdışı test edildi. |
+| `Sideload Toolkit` | [ADB sideload](https://android.googlesource.com/platform/packages/modules/adb/+/ef5ecc5ae3b084748ee82fa322a23239e864cba8/docs/user/adb.1.md) durumunu denetler. [OTA paket bilgileri](https://source.android.com/docs/core/ota/tools) yerel ZIP dosyasından okunur. | Sentetik paketlerle başlık ve alan ayrıştırma test edildi. Cihaza paket gönderilmedi. |
 | `Read Info [Diag]` | Qualcomm COM portuna DIAG sürüm isteği gönderir; ADB varsa radyo özetini ayrıca okur | Gerekli; tam DIAG NV okuması değildir |
 | `Enable Diag` / `Enable Diag(new)` | Root ile `sys.usb.config` değişikliği ister | Gerekli; üretici USB yapılandırması izin vermeyebilir |
 | `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |

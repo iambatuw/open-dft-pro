@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force -Path "release", "tests" | Out-Null
 
 Write-Host "[1/3] OpenDFT.exe derleniyor (Native C# WPF v4.0 - DFT Pro Parity)..." -ForegroundColor Cyan
 & $csc -nologo -optimize+ -target:winexe -out:"release\OpenDFT.exe" `
-    -r:"$fx\System.Security.dll" "src\TwrpEfs.cs" `
+    -r:"$fx\System.Security.dll" "src\TwrpEfs.cs" "src\TransportToolkits.cs" `
     -r:"$fx\WPF\PresentationFramework.dll" `
     -r:"$fx\WPF\PresentationCore.dll" `
     -r:"$fx\WPF\WindowsBase.dll" `

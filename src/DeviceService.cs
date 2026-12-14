@@ -209,15 +209,15 @@ namespace OpenDFT
 
         public List<AdbDevice> ListAdbDevices()
         {
-            if (string.IsNullOrEmpty(_adbPath)) return new List<AdbDevice>();
             var res = RunProcess(_adbPath, new[] { "devices", "-l" }, 8000);
+            if (!res.Success) throw new IOException("ADB device scan failed: " + (res.Error ?? res.Stderr ?? "Unknown error"));
             return OutputParsers.ParseAdbDevices(res.Stdout);
         }
 
         public List<FastbootDevice> ListFastbootDevices()
         {
-            if (string.IsNullOrEmpty(_fastbootPath)) return new List<FastbootDevice>();
             var res = RunProcess(_fastbootPath, new[] { "devices" }, 8000);
+            if (!res.Success) throw new IOException("Fastboot device scan failed: " + (res.Error ?? res.Stderr ?? "Unknown error"));
             return OutputParsers.ParseFastbootDevices(res.Stdout);
         }
 
@@ -257,8 +257,9 @@ namespace OpenDFT
                     }
                 }
             }
-            catch
+            catch (ManagementException ex)
             {
+                throw new IOException("Windows USB scan failed: " + ex.Message, ex);
             }
 
             return result;
@@ -427,7 +428,7 @@ namespace OpenDFT
             string s = SafetyGuard.SanitizeSerial(serial);
             var res = RunProcess(_fastbootPath, new[] { "-s", s, "getvar", "all" }, 10000);
             string combined = (res.Stdout ?? "") + "\n" + (res.Stderr ?? "");
-            var info = OutputParsers.ParseFastbootGetvarAll(s, combined);
+            var info = OutputParsers.ParseFastbootGetvarAll(s, res.Success ? combined : "");
             if (info.RawVars.Count == 0)
             {
                 var sb = new StringBuilder();
@@ -436,7 +437,7 @@ namespace OpenDFT
                     ThrowIfCancelled();
                     var q = RunProcess(_fastbootPath, new[] { "-s", s, "getvar", key }, 4000);
                     string text = ((q.Stdout ?? "") + "\n" + (q.Stderr ?? "")).Trim();
-                    if (!string.IsNullOrEmpty(text)) sb.AppendLine(text);
+                    if (q.Success && !string.IsNullOrEmpty(text)) sb.AppendLine(text);
                 }
                 info = OutputParsers.ParseFastbootGetvarAll(s, sb.ToString());
             }
@@ -450,7 +451,10 @@ namespace OpenDFT
         {
             string s = SafetyGuard.SanitizeSerial(serial);
             var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "df", "-h" }, 8000);
-            return OutputParsers.ParseDfPartitions(res.Stdout);
+            if (!res.Success) throw new IOException("ADB partition scan failed: " + (res.Error ?? res.Stderr ?? "Unknown error"));
+            var partitions = OutputParsers.ParseDfPartitions(res.Stdout);
+            if (partitions.Count == 0) throw new IOException("No mounted filesystems reported.");
+            return partitions;
         }
 
         public ActionResult ReadRawShellDiagnostic(string serial, string shellCmd, int timeoutMs = 10000)
@@ -459,26 +463,22 @@ namespace OpenDFT
             return RunProcess(_adbPath, new[] { "-s", s, "shell", shellCmd }, timeoutMs);
         }
 
-        public List<PackageInfo> ListPackages(string serial, bool includeSystem)
+        public List<PackageInfo> ListPackages(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            var flag = includeSystem ? "-s" : "-3";
-            var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", flag }, 12000);
-            var disRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "-d" }, 8000);
-
-            var disabledSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var d in OutputParsers.ParsePackageList(disRes.Stdout, includeSystem, true))
+            Func<string, List<PackageInfo>> query = flag =>
             {
-                disabledSet.Add(d.PackageName);
-            }
-
-            var list = OutputParsers.ParsePackageList(res.Stdout, includeSystem, false);
-            foreach (var item in list)
-            {
-                if (disabledSet.Contains(item.PackageName))
-                    item.IsDisabled = true;
-            }
-            return list;
+                var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "--user", "0", flag }, 12000);
+                if (!res.Success || Regex.IsMatch(res.Stdout ?? "", @"(?im)^\s*(Error:|Exception|SecurityException)"))
+                    throw new IOException(res.Error ?? "Android package query failed.");
+                return OutputParsers.ParsePackageList(res.Stdout, flag == "-s", flag == "-d");
+            };
+            var list = query("-3");
+            list.AddRange(query("-s"));
+            if (list.Count == 0) throw new IOException("No packages returned by Android.");
+            var disabled = new HashSet<string>(query("-d").Select(p => p.PackageName));
+            foreach (var item in list) item.IsDisabled = disabled.Contains(item.PackageName);
+            return list.OrderBy(p => p.PackageName, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         internal static bool HasApkManifest(string path)
