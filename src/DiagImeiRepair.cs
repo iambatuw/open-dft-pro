@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
-using System.IO.Ports;
 using System.Linq;
 
 namespace OpenDFT
@@ -12,8 +10,8 @@ namespace OpenDFT
     {
         public static byte[] EncodeImei(string imei)
         {
-            if (string.IsNullOrEmpty(imei) || imei.Length != 15 || imei.Any(c => c < '0' || c > '9') || imei.All(c => c == '0'))
-                throw new ArgumentException("Enter a 15-digit numeric IMEI (not all zeros).");
+            if (!OutputParsers.IsValidImei(imei))
+                throw new ArgumentException("Check the 15 digits of the original factory IMEI and its checksum.");
             var data = new byte[9];
             data[0] = 8;
             data[1] = (byte)(((imei[0] - '0') << 4) | 10);
@@ -50,30 +48,52 @@ namespace OpenDFT
         {
             return DiagNvSession.Parse(Request(write, write ? new byte[128] : null), response);
         }
+        internal static bool IsEmptyIdentity(byte[] data)
+        {
+            return DecodeImei(data) == "000000000000000" || data.Take(9).All(b => b == 0) ||
+                data.Take(9).All(b => b == 255);
+        }
+
+        internal static void PrepareOriginalRestore(byte[] original, byte[] requested)
+        {
+            string imei = DecodeImei(requested);
+            if (!OutputParsers.IsValidImei(imei))
+                throw new InvalidDataException("Invalid factory IMEI in the selected stream.");
+            string current = DecodeImei(original);
+            if (current != imei && !IsEmptyIdentity(original))
+                throw new InvalidDataException("The selected record already contains a different or unrecognized identity. No overwrite.");
+            // A restore must not replace device-specific padding with bytes from another record.
+            Array.Copy(original, 9, requested, 9, 119);
+        }
+
         public static void Repair(Func<byte[], byte[]> exchange, string imei, Action<byte[]> saveBackup, Func<bool> cancelled, int subscription = -1)
         {
-            var encoded = EncodeImei(imei);
-            if (cancelled()) throw new OperationCanceledException();
-            var original = DiagNvSession.Parse(DiagNvSession.Request(550, subscription, false, null), exchange(DiagNvSession.Request(550, subscription, false, null)));
-            saveBackup((byte[])original.Clone()); // Must complete before sending any write.
-            var updated = (byte[])original.Clone();
-            Array.Copy(encoded, updated, encoded.Length); // Preserve all unrelated bytes.
-            if (cancelled()) throw new OperationCanceledException();
-            // Read again to ensure the pre-write backup still describes the current record.
-            if (!original.SequenceEqual(DiagNvSession.Parse(DiagNvSession.Request(550, subscription, false, null), exchange(DiagNvSession.Request(550, subscription, false, null)))))
-                throw new IOException("NV record changed during backup. Write cancelled.");
-            if (cancelled()) throw new OperationCanceledException();
-            try
+            RepairSlots(exchange, new[] { new KeyValuePair<int, string>(subscription, imei) },
+                (sub, original) => saveBackup(original), cancelled);
+        }
+
+        public static int RepairSlots(Func<byte[], byte[]> exchange, IEnumerable<KeyValuePair<int, string>> slots,
+            Action<int, byte[]> saveBackup, Func<bool> cancelled)
+        {
+            var targets = new List<NvRecord>();
+            var seen = new HashSet<string>();
+            foreach (var slot in slots ?? Enumerable.Empty<KeyValuePair<int, string>>())
             {
-                DiagNvSession.Parse(DiagNvSession.Request(550, subscription, true, updated), exchange(DiagNvSession.Request(550, subscription, true, updated)));
-                // Finish bounded verification even when STOP arrives after the write started.
-                var actual = DiagNvSession.Parse(DiagNvSession.Request(550, subscription, false, null), exchange(DiagNvSession.Request(550, subscription, false, null)));
-                if (!actual.SequenceEqual(updated)) throw new IOException("NV read-back differs from the requested record.");
+                if (!seen.Add(slot.Value)) throw new ArgumentException("Duplicate factory IMEI across subscriptions.");
+                var data = new byte[128];
+                EncodeImei(slot.Value).CopyTo(data, 0);
+                targets.Add(new NvRecord { Subscription = slot.Key, Item = 550, Data = data });
             }
-            catch (Exception ex)
+            if (targets.Count == 0 || (targets.Count > 1 && targets.Any(r => r.Subscription == -1)))
+                throw new ArgumentException("Select either Legacy or indexed subscriptions.");
+            return NvBackupService.Restore(exchange, targets, false, originals =>
             {
-                throw new IOException("Write was attempted but verification did not complete. Device state may have changed. Keep the backup. " + ex.Message, ex);
-            }
+                foreach (var record in originals)
+                {
+                    if (cancelled()) throw new OperationCanceledException();
+                    saveBackup(record.Subscription, (byte[])record.Data.Clone());
+                }
+            }, cancelled, line => { }, (current, total) => { });
         }
 
         public static void RepairPort(string portName, string imei, Action<byte[]> saveBackup, Func<bool> cancelled, int subscription = -1)
@@ -82,17 +102,14 @@ namespace OpenDFT
                 (sub, orig) => saveBackup(orig), cancelled);
         }
 
-        public static void RepairPortSlots(string portName, IEnumerable<KeyValuePair<int, string>> slots, Action<int, byte[]> saveBackup, Func<bool> cancelled)
+        public static int RepairPortSlots(string portName, IEnumerable<KeyValuePair<int, string>> slots, Action<int, byte[]> saveBackup, Func<bool> cancelled)
         {
-            var slotList = slots == null ? new List<KeyValuePair<int, string>>() : slots.ToList();
-            if (slotList.Count == 0) throw new ArgumentException("Select at least one IMEI slot.");
-            foreach (var entry in slotList) EncodeImei(entry.Value);
+            if (cancelled()) throw new OperationCanceledException();
             if (!System.Text.RegularExpressions.Regex.IsMatch(portName ?? "", @"^COM\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 throw new ArgumentException("Select a Diagnostics COM port.");
             using (var session = new DiagNvSession(portName))
             {
-                foreach (var entry in slotList)
-                    Repair(session.Exchange, entry.Value, orig => saveBackup(entry.Key, orig), cancelled, entry.Key);
+                return RepairSlots(session.Exchange, slots, saveBackup, cancelled);
             }
         }
     }

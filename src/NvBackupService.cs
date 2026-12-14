@@ -25,10 +25,54 @@ namespace OpenDFT
                     // Only explicitly absent entries may be skipped. Permissions and protocol failures abort.
                     if (ex.Status != 5 && ex.Status != 8) throw;
                 }
+                if (cancelled()) throw new OperationCanceledException("NV scan cancelled; no complete backup was produced.");
                 progress(id + 1, maxId + 1);
             }
+            if (cancelled()) throw new OperationCanceledException("NV scan cancelled; no complete backup was produced.");
             if (records.Count == 0) throw new IOException("No readable NV records in the selected range/subscription.");
             return records;
+        }
+
+        private static byte[] ReadTarget(Func<byte[], byte[]> exchange, NvRecord record)
+        {
+            var request = DiagNvSession.Request(record.Item, record.Subscription, false, null);
+            try { return DiagNvSession.Parse(request, exchange(request)); }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is TimeoutException)) throw;
+                throw new IOException("Cannot read NV " + record.Item + " on " +
+                    (record.Subscription == -1 ? "Legacy" : "index " + (record.Subscription + 1)) +
+                    ". " + ex.Message, ex);
+            }
+        }
+
+        public static int Compare(Func<byte[], byte[]> exchange, List<NvRecord> records, Func<bool> cancelled,
+            Action<int, int> progress, Action<string> identityReport = null)
+        {
+            int differences = 0;
+            for (int i = 0; i < records.Count; i++)
+            {
+                if (cancelled()) throw new OperationCanceledException();
+                var record = records[i];
+                var actual = ReadTarget(exchange, record);
+                if (record.Item == 550)
+                {
+                    // Restore preserves bytes after the identity. Compare only what could change.
+                    bool same = record.Data.Take(9).SequenceEqual(actual.Take(9));
+                    if (!same) differences++;
+                    if (identityReport != null)
+                    {
+                        string state = !OutputParsers.IsValidImei(DiagImeiRepair.DecodeImei(record.Data)) ? "Backup is invalid or empty" :
+                            same ? "Matches the selected array" : DiagImeiRepair.IsEmptyIdentity(actual) ? "Device record is empty" :
+                            "Different or unrecognized device record. Restore blocked";
+                        identityReport(state);
+                    }
+                }
+                else if (!record.Data.SequenceEqual(actual)) differences++;
+                progress(i + 1, records.Count);
+            }
+            if (cancelled()) throw new OperationCanceledException();
+            return differences;
         }
 
         public static int Restore(Func<byte[], byte[]> exchange, IEnumerable<NvRecord> source, bool skipImei,
@@ -43,11 +87,14 @@ namespace OpenDFT
             foreach (var record in records)
             {
                 if (cancelled()) throw new OperationCanceledException("Restore cancelled before writing.");
-                var request = DiagNvSession.Request(record.Item, record.Subscription, false, null);
-                originals.Add(new NvRecord { Item = record.Item, Subscription = record.Subscription, Data = DiagNvSession.Parse(request, exchange(request)) });
+                var data = ReadTarget(exchange, record);
+                if (record.Item == 550) DiagImeiRepair.PrepareOriginalRestore(data, record.Data);
+                originals.Add(new NvRecord { Item = record.Item, Subscription = record.Subscription, Data = data });
             }
+            if (cancelled()) throw new OperationCanceledException("Restore cancelled before writing.");
             saveRollback(originals);
-            int attempted = 0, verified = 0;
+            if (cancelled()) throw new OperationCanceledException("Restore cancelled before writing.");
+            int attempted = 0, verified = 0, unchanged = 0;
             try
             {
                 for (int i = 0; i < records.Count; i++)
@@ -58,19 +105,30 @@ namespace OpenDFT
                     if (!originals[i].Data.SequenceEqual(DiagNvSession.Parse(read, exchange(read))))
                         throw new IOException("Target NV record changed after the rollback backup.");
                     if (cancelled()) throw new OperationCanceledException("Stop requested.");
+                    if (originals[i].Data.SequenceEqual(record.Data))
+                    {
+                        unchanged++;
+                        journal("unchanged " + record.Subscription + " " + record.Item);
+                        progress(verified + unchanged, records.Count);
+                        continue;
+                    }
                     journal("attempt " + record.Subscription + " " + record.Item);
+                    if (cancelled()) throw new OperationCanceledException("Stop requested.");
                     attempted++;
                     var write = DiagNvSession.Request(record.Item, record.Subscription, true, record.Data);
                     DiagNvSession.Parse(write, exchange(write));
                     if (!record.Data.SequenceEqual(DiagNvSession.Parse(read, exchange(read)))) throw new IOException("NV read-back mismatch.");
                     verified++;
                     journal("verified " + record.Subscription + " " + record.Item);
-                    progress(verified, records.Count);
+                    progress(verified + unchanged, records.Count);
                 }
             }
             catch (Exception ex)
             {
-                throw new IOException("Restore stopped. Attempted " + attempted + ", verified " + verified + ". Device may be partially restored. Keep rollback backup and journal. " + ex.Message, ex);
+                if (ex is OperationCanceledException && attempted == 0)
+                    throw new OperationCanceledException("Restore cancelled before writing. Unchanged: " + unchanged + ".", ex);
+                throw new IOException("Restore stopped. Attempted " + attempted + ", verified " + verified + ", unchanged " + unchanged + "." +
+                    (attempted > 0 ? " Device state may have changed. Keep the rollback backup. " : " No writes were attempted. ") + ex.Message, ex);
             }
             return verified;
         }

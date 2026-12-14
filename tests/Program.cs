@@ -394,7 +394,19 @@ namespace OpenDFT.Tests
             byte[] encodedBytes = DiagImeiRepair.EncodeImei(originalImei);
             Assert(BitConverter.ToString(encodedBytes) == "08-4A-09-51-24-30-32-57-81", "IMEI encoded to expected Qualcomm BCD bytes");
             Assert(DiagImeiRepair.DecodeImei(encodedBytes) == originalImei, "DecodeImei round-trips Qualcomm BCD bytes");
-            Assert(BitConverter.ToString(DiagImeiRepair.EncodeImei("222222222222222")) == "08-2A-22-22-22-22-22-22-22", "EncodeImei accepts any 15 non-zero digits without Luhn block");
+            var identityInfo = new DiagDeviceInfo();
+            var legacyOnly = new byte[128];
+            encodedBytes.CopyTo(legacyOnly, 0);
+            DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == -1 ? legacyOnly : sub == 0 ? null : new byte[128]);
+            Assert(identityInfo.LegacyImei.EndsWith(originalImei.Substring(11)) && !identityInfo.LegacyImei.Contains(originalImei) &&
+                identityInfo.Imei1 == "Protected / Unavailable" && identityInfo.Imei2 == "Empty",
+                "DIAG masks the legacy value and distinguishes missing and empty indexed records");
+            DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == 1 ? legacyOnly : new byte[] { 0 });
+            Assert(identityInfo.LegacyImei == "Protected / Unavailable" && identityInfo.Imei1 == "Protected / Unavailable" &&
+                identityInfo.Imei2.EndsWith(originalImei.Substring(11)), "Only the responding array can report its identity");
+            bool invalidChecksum = false;
+            try { DiagImeiRepair.EncodeImei("490154203237519"); } catch (ArgumentException) { invalidChecksum = true; }
+            Assert(invalidChecksum, "Rejects wrong IMEI checksum before transport");
             bool shortRejected = false;
             try { DiagImeiRepair.EncodeImei("12345"); } catch (ArgumentException) { shortRejected = true; }
             Assert(shortRejected, "Rejects non-15-digit IMEI before transport");
@@ -451,6 +463,14 @@ namespace OpenDFT.Tests
             rejected = false;
             try { DiagImeiRepair.ParseResponse(bad, false); } catch (IOException) { rejected = true; }
             Assert(rejected, "Wrong NV item response is rejected");
+            DiagImeiRepair.Repair(modem, originalImei, data => { }, () => false);
+            Assert(writes == 0, "Matching factory record is not rewritten");
+            record[2] ^= 1;
+            rejected = false;
+            try { DiagImeiRepair.Repair(modem, originalImei, data => { }, () => false); }
+            catch (InvalidDataException) { rejected = true; }
+            Assert(rejected && writes == 0, "Existing different identity is protected");
+            Array.Clear(record, 0, 9);
             reads = 0; writes = 0;
             rejected = false;
             try

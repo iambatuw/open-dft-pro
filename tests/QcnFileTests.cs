@@ -1,11 +1,68 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 
 namespace OpenDFT.Tests
 {
     internal static class QcnFileTests
     {
+        static bool Rejects<T>(Action run) where T : Exception
+        {
+            try { run(); return false; }
+            catch (T) { return true; }
+        }
+
+        static void TestMixedArchive(string dir, Action<bool, string> assert)
+        {
+            string path = Path.Combine(dir, "mixed.xqcn");
+            byte[] factory = new byte[128];
+            DiagImeiRepair.EncodeImei("490154203237518").CopyTo(factory, 0);
+            QcnFile.Save(path, new[] {
+                new NvRecord { Subscription = -1, Item = 550, Data = factory },
+                new NvRecord { Subscription = 0, Item = 550, Data = factory },
+                new NvRecord { Subscription = 0, Item = 80, Data = new byte[128] },
+                new NvRecord { Subscription = 1, Item = 80, Data = new byte[128] }
+            });
+            string pairs = "<Storage Name='EFS_Backup'>" +
+                "<Storage Name='EFS_Dir'><Stream Name='00000001' Length='3' Value='2E2E2F'/></Storage>" +
+                "<Storage Name='EFS_Data'><Stream Name='00000001' Length='1' Value='FB'/></Storage></Storage>";
+            string xml = File.ReadAllText(path).Replace("Name=\"00000000\"", "Name=\"00000334\"")
+                .Replace("<Storage Name=\"default\">", "<Storage Name=\"default\">" + pairs + pairs.Replace("EFS_Backup", "Provisioning_Item_Files"));
+            File.WriteAllText(path, xml);
+            var archive = QcnFile.Inspect(path);
+            assert(archive.Records.Count == 4 && archive.EfsPairs == 1 && archive.ProvisioningPairs == 1,
+                "Non-zero profile separates numbered NV, EFS and provisioning");
+            assert(Rejects<InvalidDataException>(() => QcnFile.Load(path)), "Strict load refuses implicit partial restore");
+            assert(archive.SelectRecords(0, false, true).Single().Item == 550 &&
+                archive.SelectRecords(0, true, false).Single().Item == 80 &&
+                archive.SelectRecords(0, false, false).All(r => r.Subscription == 0),
+                "Restore selection respects array and identity filters");
+            assert(Rejects<InvalidDataException>(() => archive.SelectRecords(1, false, true)) &&
+                Rejects<InvalidDataException>(() => archive.SelectRecords(-1, true, false)),
+                "No substitution for missing identity or empty selection");
+            string zipPath = Path.Combine(dir, "efs.zip");
+            archive.ExportEfs(zipPath);
+            using (var zip = ZipFile.OpenRead(zipPath))
+            using (var data = zip.GetEntry("EFS_Data/00000001").Open())
+                assert(zip.Entries.Count == 2 && zip.GetEntry("EFS_Dir/00000001") != null && data.ReadByte() == 251,
+                    "Export keeps raw EFS pairs, ignores embedded paths and excludes provisioning");
+            assert(Rejects<IOException>(() => archive.ExportEfs(zipPath)), "EFS export refuses overwrite");
+            foreach (var broken in new[] {
+                xml.Replace("EFS_Data", "Unknown"),
+                xml.Replace("Name='00000001' Length='1'", "Name='00000002' Length='1'"),
+                xml.Replace("EFS_Backup", "Mobile_Property_Info"),
+                xml.Replace("Name='00000001'", "Name='../bad'"),
+                xml.Replace("NV_ITEM_ARRAY_SIM_2", "NV_ITEM_ARRAY_SIM_1"),
+                xml.Replace("88000100", "88000200")
+            })
+            {
+                File.WriteAllText(path, broken);
+                assert(Rejects<InvalidDataException>(() => QcnFile.Inspect(path)), "Reject malformed mixed backup");
+            }
+        }
+
         public static void Run(Action<bool, string> assert)
         {
             string dir = Path.Combine(Path.GetTempPath(), "opendft-qcn-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
@@ -30,6 +87,7 @@ namespace OpenDFT.Tests
                     "<Storage Name='x'><Storage Name='00000000'><Storage Name='default'><Storage Name='EFS_Backup'><Stream Name='file' Length='1' Value='FF'/></Storage></Storage></Storage></Storage>" };
                 foreach (string xml in cases) { File.WriteAllText(bad,xml); bool rejected=false; try { QcnFile.Load(bad); } catch (Exception) { rejected=true; } assert(rejected,"Reject malformed, XXE or unsupported backup"); }
 
+                TestMixedArchive(dir, assert);
                 // NvBackupService Scan and Restore tests
                 var simModem = new Dictionary<string, byte[]>();
                 var d10 = new byte[128]; d10[0] = 0xAA;
@@ -38,7 +96,7 @@ namespace OpenDFT.Tests
                 simModem["2:550"] = d550;
                 assert(DiagNvSession.Request(550, 0, false, null)[6] == 1 &&
                     DiagNvSession.Request(550, 1, false, null)[6] == 2,
-                    "SIM 1 and SIM 2 map to DIAG subscription indices 1 and 2");
+                    "Indexed NV arrays use distinct DIAG indices 1 and 2");
 
                 Func<byte[], byte[]> exchange = req =>
                 {
@@ -93,6 +151,91 @@ namespace OpenDFT.Tests
                 }, () => false, line => { }, (a, b) => { });
                 assert(rollbackSaved && restoredCount == 1 && simModem["2:10"][0] == 0xBB && simModem["2:550"][0] == 0x55,
                     "NvBackupService.Restore skips NV 550 when requested, saves rollback first, and writes remaining items");
+                int writes = 0;
+                Func<byte[], byte[]> counted = req =>
+                {
+                    if (req[2] == 2) writes++;
+                    return exchange(req);
+                };
+                assert(NvBackupService.Compare(counted, toRestore, () => false, (a,b) => {}) == 1 && writes == 0,
+                    "Comparison counts mismatches without writing");
+                int progress = 0;
+                assert(NvBackupService.Restore(counted, toRestore, true, orig => {}, () => false, line => {}, (a,b) => progress = a) == 0 &&
+                    progress == 1 && writes == 0, "Already identical records advance progress without writing");
+                bool stop = false;
+                assert(Rejects<OperationCanceledException>(() => NvBackupService.Scan(counted, 1, 10, () => stop, (a,b) => stop = a == b)),
+                    "STOP on final scan entry suppresses a completed backup");
+                stop = false;
+                assert(Rejects<OperationCanceledException>(() => NvBackupService.Restore(counted, toRestore, true, orig => stop = true,
+                    () => stop, line => {}, (a,b) => {})) && writes == 0, "STOP during rollback is a pre-write cancellation");
+
+                var slots = new[] { new KeyValuePair<int, string>(0, "490154203237518"), new KeyValuePair<int, string>(1, "356938035643809") };
+                simModem["1:550"] = new byte[128];
+                simModem.Remove("2:550");
+                int saved = 0;
+                assert(Rejects<IOException>(() => DiagImeiRepair.RepairSlots(counted, slots, (sub,bytes) => saved++, () => false))
+                    && writes == 0 && saved == 0, "Unavailable second slot prevents any first-slot mutation");
+                simModem["2:550"] = new byte[128];
+                assert(Rejects<IOException>(() => DiagImeiRepair.RepairSlots(counted, slots, (sub,bytes) => {
+                    if (sub == 1) throw new IOException("disk full");
+                }, () => false)) && writes == 0, "Second backup failure prevents all mutations");
+                int repaired = DiagImeiRepair.RepairSlots(req =>
+                {
+                    if (req[2] == 2 && saved != 2) throw new Exception("Missing pre-write backup");
+                    return counted(req);
+                }, slots, (sub,bytes) => saved++, () => false);
+                assert(repaired == 2 && writes == 2 && saved == 2 &&
+                    DiagImeiRepair.DecodeImei(simModem["1:550"]) == slots[0].Value &&
+                    DiagImeiRepair.DecodeImei(simModem["2:550"]) == slots[1].Value,
+                    "Both simulated subscriptions backed up first, independently restored and verified");
+                string state = null;
+                var identity = new NvRecord { Item = 550, Subscription = 1, Data = (byte[])simModem["2:550"].Clone() };
+                identity.Data[127] ^= 1;
+                var onlyIdentity = new List<NvRecord> { identity };
+                assert(NvBackupService.Compare(counted, onlyIdentity, () => false, (a,b) => {}, s => state = s) == 0 &&
+                    state.Contains("Matches") && writes == 2, "Identity comparison ignores bytes outside restored field");
+                simModem["2:550"] = new byte[128];
+                assert(NvBackupService.Compare(counted, onlyIdentity, () => false, (a,b) => {}, s => state = s) == 1 &&
+                    state.Contains("empty") && writes == 2, "Identity comparison reports blank without writing");
+                assert(NvBackupService.Restore(counted, onlyIdentity, false, orig => {}, () => false, line => {}, (a,b) => {}) == 1 &&
+                    simModem["2:550"][127] == 0 && writes == 3, "Restore preserves unrelated bytes in a numbered backup");
+                simModem["1:550"] = new byte[128];
+                simModem["2:550"] = new byte[128];
+                bool partial = false;
+                try { DiagImeiRepair.RepairSlots(counted, slots, (sub, bytes) => {}, () => writes == 4); }
+                catch (IOException ex) { partial = ex.Message.Contains("verified 1") && ex.Message.Contains("state may have changed"); }
+                assert(partial && writes == 4 && simModem["2:550"][0] == 0, "STOP after first mutation reports partial progress and leaves next slot untouched");
+
+                // Use framed synthetic replies and an on-disk rollback, without opening a serial port.
+                string restorePath = Path.Combine(dir, "factory.qcn");
+                string rollbackPath = Path.Combine(dir, "before.qcn");
+                QcnFile.Save(restorePath, onlyIdentity);
+                var source = QcnFile.Inspect(restorePath).SelectRecords(1, false, true);
+                simModem["2:550"][100] = 0x7e;
+                simModem["2:550"][101] = 0x7d;
+                int frameCount = 0;
+                Func<byte[], byte[]> framed = request =>
+                {
+                    byte[] decoded = DiagPortProbe.Decode(DiagPortProbe.Encode(request));
+                    if (!decoded.SequenceEqual(request) || decoded[6] != 2) throw new Exception("Unexpected framed request");
+                    if (decoded[2] == 2 && !File.Exists(rollbackPath)) throw new Exception("Missing rollback");
+                    frameCount++;
+                    return DiagPortProbe.Decode(DiagPortProbe.Encode(counted(decoded)));
+                };
+                int verified = NvBackupService.Restore(framed, source, false, orig => QcnFile.Save(rollbackPath, orig),
+                    () => false, line => {}, (a,b) => {});
+                var before = QcnFile.Load(rollbackPath).Single();
+                assert(verified == 1 && frameCount == 4 && writes == 5 && before.Subscription == 1 &&
+                    before.Data[0] == 0 && before.Data[100] == 0x7e && simModem["2:550"][101] == 0x7d &&
+                    DiagImeiRepair.DecodeImei(simModem["2:550"]) == slots[1].Value,
+                    "Synthetic framed DIAG restore reads QCN, saves verified rollback, writes once and reads back");
+                bool wrongIndex = Rejects<IOException>(() => NvBackupService.Restore(req =>
+                {
+                    var reply = framed(req);
+                    reply[6] = 1;
+                    return reply;
+                }, source, false, orig => { throw new Exception("Unexpected backup"); }, () => false, line => {}, (a,b) => {}));
+                assert(wrongIndex && writes == 5, "Reply for the wrong index stops restore before mutation");
             } finally { Directory.Delete(dir,true); }
         }
     }

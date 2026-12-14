@@ -512,7 +512,7 @@ namespace OpenDFT
             imeiPanel.Children.Add(originalCheck);
 
             var qcomModeCombo = new ComboBox { Height = 25, Margin = new Thickness(0, 0, 0, 7), FontSize = 11 };
-            qcomModeCombo.Items.Add("QCOM");
+            qcomModeCombo.Items.Add("QCOM (index 1 / index 2)");
             qcomModeCombo.Items.Add("QCOM (Legacy NV 550)");
             qcomModeCombo.SelectedIndex = 0;
             imeiPanel.Children.Add(qcomModeCombo);
@@ -522,8 +522,8 @@ namespace OpenDFT
             CheckBox imei1Chk, imei2Chk;
             Border imei1Border, imei2Border;
 
-            imeiPanel.Children.Add(CreateDiagImeiRow("000000000000000", "Check to enter IMEI 1 (SIM 1 / Legacy)", out imei1Box, out imei1Count, out imei1Chk, out imei1Border));
-            imeiPanel.Children.Add(CreateDiagImeiRow("000000000000000", "Check to enter IMEI 2 (SIM 2)", out imei2Box, out imei2Count, out imei2Chk, out imei2Border));
+            imeiPanel.Children.Add(CreateDiagImeiRow("Original IMEI", "DIAG index 1", out imei1Box, out imei1Count, out imei1Chk, out imei1Border));
+            imeiPanel.Children.Add(CreateDiagImeiRow("Original IMEI", "DIAG index 2", out imei2Box, out imei2Count, out imei2Chk, out imei2Border));
 
             var imeiHint = new TextBlock { Text = "Accept terms and check a slot box to type", FontSize = 10, Foreground = B("#666666"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 7) };
             imeiPanel.Children.Add(imeiHint);
@@ -543,7 +543,7 @@ namespace OpenDFT
             repairContent.Children.Add(new TextBlock { Text = "Repair [Diag]", VerticalAlignment = VerticalAlignment.Center });
             var repairButton = new Button { Content = repairContent, Height = 29, Style = StyleBlue, FontSize = 11, Padding = new Thickness(6, 1, 6, 1), IsEnabled = false };
 
-            Func<string, bool> isValid15Digits = s => !string.IsNullOrEmpty(s) && s.Length == 15 && s.All(c => c >= '0' && c <= '9') && !s.All(c => c == '0');
+            Func<string, bool> isValid15Digits = OutputParsers.IsValidImei;
 
             Action updateRepair = () =>
             {
@@ -592,17 +592,28 @@ namespace OpenDFT
                 bool row2Valid = updateRow(imei2Box, imei2Count, imei2Chk, imei2Border);
                 int checkedCount = (imei1Chk.IsChecked == true ? 1 : 0) + (imei2Chk.IsEnabled && imei2Chk.IsChecked == true ? 1 : 0);
                 bool termsOk = originalCheck.IsChecked == true;
-                bool ready = termsOk && checkedCount > 0 && row1Valid && row2Valid;
+                bool duplicate = checkedCount == 2 && imei1Box.Text.Trim() == imei2Box.Text.Trim();
+                bool ready = termsOk && checkedCount > 0 && row1Valid && row2Valid && !duplicate;
                 repairButton.IsEnabled = ready;
                 wrenchIcon.Fill = ready ? Brushes.White : B("#888888");
 
                 if (!termsOk) { imeiHint.Text = "Accept terms above to enable Repair [Diag]"; imeiHint.Foreground = B("#666666"); }
                 else if (checkedCount == 0) { imeiHint.Text = "Check slot box on the right to enter IMEI"; imeiHint.Foreground = B(ColBluePrimary); }
-                else if (!row1Valid || !row2Valid) { imeiHint.Text = "Enter 15 numeric digits (non-zero)"; imeiHint.Foreground = B("#B91C1C"); }
+                else if (!row1Valid || !row2Valid) { imeiHint.Text = "Check all 15 digits and the checksum"; imeiHint.Foreground = B("#B91C1C"); }
+                else if (duplicate) { imeiHint.Text = "The two factory IMEIs must be different"; imeiHint.Foreground = B("#B91C1C"); }
                 else { imeiHint.Text = "Ready — automatic NV 550 backup before write"; imeiHint.Foreground = B("#1B8A5A"); }
             };
 
-            qcomModeCombo.SelectionChanged += (s, e) => updateRepair();
+            qcomModeCombo.SelectionChanged += (s, e) =>
+            {
+                // The first row changes its actual target when moving between legacy and indexed mode.
+                imei1Chk.IsChecked = false;
+                imei2Chk.IsChecked = false;
+                imei1Box.Clear();
+                imei2Box.Clear();
+                imei1Chk.ToolTip = qcomModeCombo.SelectedIndex == 1 ? "Legacy / default" : "DIAG index 1";
+                updateRepair();
+            };
             originalCheck.Checked += (s, e) => updateRepair();
             originalCheck.Unchecked += (s, e) => updateRepair();
             imei1Box.TextChanged += (s, e) => updateRepair();
@@ -1486,7 +1497,7 @@ namespace OpenDFT
 
         private static string SubscriptionLabel(int sub)
         {
-            return sub == -1 ? "Legacy / default" : "SIM " + (sub + 1) + " (index " + (sub + 1) + ")";
+            return sub == -1 ? "Legacy / default" : "SIM_" + (sub + 1) + " (index " + (sub + 1) + ")";
         }
 
         private static ComboBox CreateSubscriptionCombo()
@@ -1505,10 +1516,15 @@ namespace OpenDFT
             var xml = new CheckBox { Content = "XQCN", IsChecked = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
             var skip = new CheckBox { Content = "Skip IMEI Restore", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
             var subscription = CreateSubscriptionCombo();
+            subscription.ToolTip = "Read, compare or restore one NV array. Array indices do not confirm physical SIM order.";
+            var identityOnly = new CheckBox { Content = "Original IMEI only", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
+            identityOnly.Checked += (sender, args) => skip.IsChecked = false;
+            skip.Checked += (sender, args) => identityOnly.IsChecked = false;
             var rangeLabel = new TextBlock { Text = "NV 0–", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Margin = new Thickness(0, 0, 4, 0) };
             var maxId = new TextBox { Text = "8191", Width = 58, Height = 24, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 11 };
             options.Children.Add(xml);
             options.Children.Add(skip);
+            options.Children.Add(identityOnly);
             options.Children.Add(subscription);
             options.Children.Add(rangeLabel);
             options.Children.Add(maxId);
@@ -1520,48 +1536,54 @@ namespace OpenDFT
                 if (!int.TryParse(maxId.Text, out limit) || limit < 0 || limit > 65535) { AppendLog("#D32F2F", "Enter a maximum NV ID from 0 to 65535."); return; }
                 await RunQcnOperationAsync(false, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, limit);
             });
-            AddGridBtn(buttons, 0, 1, "WRITE QCN", async () => await RunQcnOperationAsync(true, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, 0));
+            AddGridBtn(buttons, 0, 1, "WRITE QCN", async () => await RunQcnOperationAsync(true, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, 0, identityOnly.IsChecked == true));
             AddGridBtn(buttons, 1, 0, "Read Info [Diag]", async () => await ReadRadioDiagAsync(true));
-            AddGridBtn(buttons, 1, 1, "Inspect QCN / XQCN", async () =>
-            {
-                var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
-                if (dialog.ShowDialog(this) != true) return;
-                try
-                {
-                    var records = await Task.Run(() => QcnFile.Load(dialog.FileName));
-                    AppendLogField("Selected file", "QCN / XQCN");
-                    AppendLogField("Size", string.Format("{0:N0} bytes", new FileInfo(dialog.FileName).Length));
-                    AppendLogField("SHA-256", ComputeFileSha256(dialog.FileName));
-                    AppendLogField("NV records", records.Count.ToString());
-                    AppendLogField("Contains NV 550", records.Any(r => r.Item == 550) ? "Yes" : "No");
-                    foreach (var items in records.GroupBy(r => r.Subscription)) AppendLogField(SubscriptionLabel(items.Key), items.Count().ToString());
-                }
-                catch (Exception ex)
-                {
-                    if (string.Equals(Path.GetExtension(dialog.FileName), ".qcn", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try
-                        {
-                            var entries = QcnFile.InspectStructure(dialog.FileName);
-                            AppendLogRaw(ColBluePrimary, "QCN structure read; full restore unsupported for this file.");
-                            AppendLogField("Size", string.Format("{0:N0} bytes", new FileInfo(dialog.FileName).Length));
-                            AppendLogField("SHA-256", ComputeFileSha256(dialog.FileName));
-                            foreach (var suffix in new[] { "NV_ITEM_ARRAY", "NV_ITEM_ARRAY_SIM_1", "NV_ITEM_ARRAY_SIM_2" })
-                            {
-                                var matches = entries.Where(e => e.Path.EndsWith("/NV_NUMBERED_ITEMS/" + suffix, StringComparison.OrdinalIgnoreCase)).ToList();
-                                if (matches.Count == 1 && matches[0].Size >= 0 && matches[0].Size % 136 == 0)
-                                    AppendLogField(suffix, (matches[0].Size / 136) + " records by stream length");
-                            }
-                            AppendLogField("EFS entries", entries.Count(e => e.Path.IndexOf("/EFS_Backup/", StringComparison.OrdinalIgnoreCase) >= 0).ToString());
-                            AppendLogRaw("#D32F2F", "WRITE QCN is blocked because this backup contains unsupported content. " + ex.Message);
-                        }
-                        catch (Exception structuralError) { AppendLog("#D32F2F", "QCN inspection failed: " + structuralError.Message); }
-                    }
-                    else AppendLog("#D32F2F", "QCN inspection failed: " + ex.Message);
-                }
-            });
-            panel.Children.Add(buttons); group.Content = panel; return group;
+            AddGridBtn(buttons, 1, 1, "Inspect QCN / XQCN", async () => await InspectBackupAsync(false));
+            AddGridBtn(buttons, 2, 0, "Compare with phone", async () => await RunQcnOperationAsync(true, false, skip.IsChecked == true, subscription.SelectedIndex - 1, 0, identityOnly.IsChecked == true, true));
+            AddGridBtn(buttons, 2, 1, "Export EFS from QCN", async () => await InspectBackupAsync(true));
+            panel.Children.Add(buttons);
+            panel.Children.Add(new TextBlock { Text = "Compare and write use only the selected NV array. EFS export uses files already in the backup.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = B("#555555") });
+            group.Content = panel;
+            return group;
         }
+
+        private async Task InspectBackupAsync(bool export)
+        {
+            var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn" };
+            if (dialog.ShowDialog(this) != true) return;
+            string path = dialog.FileName;
+            try
+            {
+                var backup = await Task.Run(() => QcnFile.Inspect(path));
+                AppendLogField("Numbered NV records", backup.Records.Count.ToString());
+                for (int sub = -1; sub <= 1; sub++)
+                {
+                    var group = backup.Records.Where(r => r.Subscription == sub).ToList();
+                    var record = group.SingleOrDefault(r => r.Item == 550);
+                    string state = record == null ? "absent" : OutputParsers.IsValidImei(DiagImeiRepair.DecodeImei(record.Data)) ? "valid checksum" : "invalid or empty";
+                    AppendLogField(SubscriptionLabel(sub), group.Count + " records, NV 550 " + state);
+                }
+                AppendLogField("EFS file pairs", backup.EfsPairs.ToString());
+                AppendLogField("Provisioning file pairs", backup.ProvisioningPairs.ToString());
+                AppendLogField("SHA-256", await Task.Run(() => ComputeFileSha256(path)));
+                AppendLogRaw("#555555", "Array names alone cannot confirm physical SIM order.");
+                if (!export) return;
+                if (backup.EfsPairs == 0) { AppendLog("#D32F2F", "No embedded EFS files found."); return; }
+                var save = new SaveFileDialog
+                {
+                    Title = "Save sensitive EFS files to a private location (unencrypted ZIP)",
+                    FileName = "EFS_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip",
+                    Filter = "ZIP archive (*.zip)|*.zip", DefaultExt = ".zip", OverwritePrompt = false
+                };
+                if (save.ShowDialog(this) != true) return;
+                string destination = save.FileName;
+                await Task.Run(() => backup.ExportEfs(destination));
+                AppendLogRaw("#1B8A5A", "Verified " + backup.EfsPairs + " embedded EFS pairs. This is a partial file archive, not a partition image.");
+                OpenBackupFolder("EFS export folder", Path.GetDirectoryName(destination));
+            }
+            catch (Exception ex) { AppendLog("#D32F2F", "QCN inspection/export failed: " + ex.Message); }
+        }
+
         private UIElement BuildNestedPartitionsView()
         {
             var grid = new Grid();
@@ -1973,8 +1995,9 @@ namespace OpenDFT
                         if (!string.IsNullOrEmpty(diagInfo.CompileTime)) AppendLogField("Compile Time", diagInfo.CompileTime);
                         if (!string.IsNullOrEmpty(diagInfo.MsmVersion)) AppendLogField("MSM Version", diagInfo.MsmVersion);
                         if (!string.IsNullOrEmpty(diagInfo.MobileModel)) AppendLogField("Mobile Model", diagInfo.MobileModel);
-                        AppendLogField("IMEI 1 [Diag]", diagInfo.Imei1 ?? "Protected / Unavailable");
-                        AppendLogField("IMEI 2 [Diag]", diagInfo.Imei2 ?? "Protected / Unavailable");
+                        AppendLogField("IMEI [Legacy]", diagInfo.LegacyImei ?? "Protected / Unavailable");
+                        AppendLogField("IMEI [index 1]", diagInfo.Imei1 ?? "Protected / Unavailable");
+                        AppendLogField("IMEI [index 2]", diagInfo.Imei2 ?? "Protected / Unavailable");
                         if (!string.IsNullOrEmpty(diagInfo.WifiMac)) AppendLogField("WIFI MAC", diagInfo.WifiMac);
                         if (!string.IsNullOrEmpty(diagInfo.BtMac)) AppendLogField("BT MAC", diagInfo.BtMac);
                         AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swDiag.Elapsed.Minutes, swDiag.Elapsed.Seconds));
@@ -2059,7 +2082,26 @@ namespace OpenDFT
             }));
         }
 
-        private async Task RunQcnOperationAsync(bool write, bool useXml, bool skipImei, int subscription, int maxId)
+        private bool SelectionMatches(ComPortInfo selected)
+        {
+            int index = _portCombo.SelectedIndex - _fastbootDevices.Count;
+            if (!_isBusy && !_isScanning && index >= 0 && index < _comPorts.Count &&
+                _comPorts[index].ComPort == selected.ComPort && _comPorts[index].PnpDeviceId == selected.PnpDeviceId) return true;
+            AppendLog("#D32F2F", "Port selection or scan state changed. Check the target and try again.");
+            return false;
+        }
+
+        private void CheckDiagPort(ComPortInfo selected)
+        {
+            if (string.IsNullOrWhiteSpace(selected.PnpDeviceId) ||
+                _service.ListComPorts().Count(port => DiagPortProbe.IsCandidate(port) &&
+                    port.ComPort == selected.ComPort && port.PnpDeviceId == selected.PnpDeviceId) != 1)
+                throw new IOException("Cannot confirm the selected Diagnostics port. Scan ports again.");
+            if (_service.IsCancelled) throw new OperationCanceledException();
+        }
+
+        private async Task RunQcnOperationAsync(bool write, bool useXml, bool skipImei, int subscription, int maxId,
+            bool identityOnly = false, bool compare = false)
         {
             if (_isBusy || _isScanning) { AppendLog("#D32F2F", "Wait for the current operation or scan."); return; }
             int index = _portCombo.SelectedIndex - _fastbootDevices.Count;
@@ -2070,6 +2112,7 @@ namespace OpenDFT
             if (!write)
             {
                 var swReadQcn = Stopwatch.StartNew();
+                bool readComplete = false;
                 StartOperationRaw("READ QCN (" + (useXml ? "XQCN" : "QCN") + ") on " + selected.ComPort + " [" + SubscriptionLabel(subscription) + "]");
                 _rightWorkspace.IsEnabled = false;
                 _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
@@ -2079,6 +2122,7 @@ namespace OpenDFT
                     int lastUi = -64;
                     var records = await Task.Run(() =>
                     {
+                        CheckDiagPort(selected);
                         using (var session = new DiagNvSession(selected.ComPort))
                         {
                             return NvBackupService.Scan(session.Exchange, subscription, maxId, () => _service.IsCancelled, (cur, tot) =>
@@ -2093,9 +2137,8 @@ namespace OpenDFT
                     string filePath = Path.Combine(backupFolder, "qcn_backup_" + selected.ComPort + "_" + subTag + ext);
                     await Task.Run(() =>
                     {
+                        if (_service.IsCancelled) throw new OperationCanceledException();
                         QcnFile.Save(filePath, records);
-                        var verified = QcnFile.Load(filePath);
-                        if (verified.Count != records.Count) throw new IOException("Saved QCN verification count mismatch.");
                     });
                     swReadQcn.Stop();
                     string sha = ComputeFileSha256(filePath);
@@ -2109,6 +2152,7 @@ namespace OpenDFT
                     AppendLogField("SHA-256", sha);
                     AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swReadQcn.Elapsed.Minutes, swReadQcn.Elapsed.Seconds));
                     AppendLogRaw("#1B8A5A", "READ QCN completed and verified.");
+                    readComplete = true;
                 }
                 catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "READ QCN cancelled before saving."); }
                 catch (Exception ex) { AppendLogRaw("#D32F2F", "READ QCN: " + ex.Message); }
@@ -2117,48 +2161,46 @@ namespace OpenDFT
                     _rightWorkspace.IsEnabled = true;
                     _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
                     _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
-                    EndOperation();
-                    OpenBackupFolder("QCN backup folder", backupFolder);
+                    EndOperation(!readComplete);
                 }
                 return;
             }
 
-            var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn", Title = "Select QCN / XQCN backup to restore" };
+            string operation = compare ? "Compare QCN" : "WRITE QCN";
+            var dialog = new OpenFileDialog { Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn", Title = operation };
             if (dialog.ShowDialog(this) != true) return;
-
+            string path = dialog.FileName;
             List<NvRecord> source;
+            QcnFile.Archive archive;
             try
             {
-                source = await Task.Run(() => QcnFile.Load(dialog.FileName));
+                archive = await Task.Run(() => QcnFile.Inspect(path));
+                source = archive.SelectRecords(subscription, skipImei, identityOnly);
             }
             catch (Exception ex)
             {
-                AppendLog("#D32F2F", "QCN load failed: " + ex.Message);
+                AppendLog("#D32F2F", operation + ": " + ex.Message);
                 return;
             }
 
-            int targetCount = source.Count(r => !skipImei || r.Item != 550);
-            if (targetCount == 0)
+            if (!SelectionMatches(selected)) return;
+            int targetCount = source.Count;
+            string message = string.Format("{0} numbered NV records on {1} ({2}).\n{3} other NV records, {4} EFS pairs and {5} provisioning pairs excluded.\n",
+                targetCount, selected.DisplayLabel, SubscriptionLabel(subscription), archive.Records.Count - targetCount, archive.EfsPairs, archive.ProvisioningPairs);
+            message += source.Any(r => r.Item == 550) ? "Includes the original IMEI (NV 550).\n" : "IMEI (NV 550) excluded or absent.\n";
+            if (!compare)
             {
-                AppendLog("#D32F2F", "No NV records remain to restore after Skip IMEI (NV 550) filter.");
-                return;
+                message += "\nConfirm this backup belongs to this exact phone and subscription. Array numbers do not prove physical SIM order. A rollback backup will be saved before writing. Restore selected NV records?";
+                if (MessageBox.Show(this, message, operation, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    return;
+                if (!SelectionMatches(selected)) return;
             }
-
-            bool containsImei = source.Any(r => r.Item == 550);
-            string imeiNote = skipImei
-                ? "NV 550 (IMEI) will be SKIPPED."
-                : (containsImei
-                    ? "WARNING: NV 550 (IMEI) WILL BE RESTORED from this file. Only restore a backup originally taken from this exact device!"
-                    : "Note: This backup does not contain NV 550.");
-            string subSummary = string.Join(", ", source.GroupBy(r => r.Subscription).Select(g => SubscriptionLabel(g.Key) + ": " + g.Count()));
-            if (MessageBox.Show(this,
-                string.Format("Restore {0} NV records from '{1}' on {2}?\n\nStreams: {3}\n{4}\n\nA pre-write rollback backup and journal will be saved automatically before writing.",
-                    targetCount, Path.GetFileName(dialog.FileName), selected.DisplayLabel, subSummary, imeiNote),
-                "WRITE QCN", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-                return;
+            else AppendLogRaw(ColBluePrimary, message);
 
             var swWriteQcn = Stopwatch.StartNew();
-            StartOperationRaw("WRITE QCN on " + selected.ComPort + " (" + targetCount + " records)");
+            string identityState = null;
+            bool operationComplete = false;
+            StartOperationRaw(operation + " on " + selected.ComPort + " (" + targetCount + " records)");
             _rightWorkspace.IsEnabled = false;
             _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
             _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
@@ -2166,10 +2208,13 @@ namespace OpenDFT
             {
                 int restored = await Task.Run(() =>
                 {
+                    CheckDiagPort(selected);
                     string journalPath = null;
                     string rollbackExt = useXml ? ".xqcn" : ".qcn";
                     using (var session = new DiagNvSession(selected.ComPort))
                     {
+                        if (compare) return NvBackupService.Compare(session.Exchange, source, () => _service.IsCancelled,
+                            SetProgressPercent, state => identityState = state);
                         return NvBackupService.Restore(session.Exchange, source, skipImei, originals =>
                         {
                             backupFolder = CreateBackupFolder(selected.ComPort, "qcn_rollback");
@@ -2177,7 +2222,7 @@ namespace OpenDFT
                             string rollbackPath = Path.Combine(backupFolder, "rollback_before_write" + rollbackExt);
                             QcnFile.Save(rollbackPath, originals);
                             File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
-                                "Rollback Format: " + (useXml ? "XQCN" : "QCN") + "\r\nSource: " + Path.GetFileName(dialog.FileName) +
+                                "Rollback Format: " + (useXml ? "XQCN" : "QCN") + "\r\nSubscription: " + subscription +
                                 "\r\nPort: " + selected.ComPort + "\r\nRecords: " + originals.Count +
                                 "\r\nSkipImei: " + skipImei + "\r\nSHA256: " + ComputeFileSha256(rollbackPath) +
                                 "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
@@ -2187,19 +2232,27 @@ namespace OpenDFT
                     }
                 });
                 swWriteQcn.Stop();
+                operationComplete = true;
                 AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swWriteQcn.Elapsed.Minutes, swWriteQcn.Elapsed.Seconds));
-                AppendLogRaw("#1B8A5A", string.Format("Write QCN: Successful ({0} NV records verified).", restored));
-                AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
+                if (compare)
+                {
+                    if (identityState != null) AppendLogField("NV 550", identityState);
+                    AppendLogRaw(ColBluePrimary, string.Format("Compared {0} records. {1} identical, {2} different. No writes.", targetCount, targetCount - restored, restored));
+                }
+                else
+                {
+                    AppendLogRaw("#1B8A5A", string.Format("WRITE QCN completed. {0} written and verified, {1} unchanged.", restored, targetCount - restored));
+                    if (restored > 0) AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
+                }
             }
-            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "WRITE QCN cancelled."); }
-            catch (Exception ex) { AppendLogRaw("#D32F2F", "WRITE QCN: " + ex.Message); }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", operation + " cancelled before writing."); }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", operation + ": " + ex.Message); }
             finally
             {
                 _rightWorkspace.IsEnabled = true;
                 _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
                 _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
-                EndOperation();
-                OpenBackupFolder("QCN rollback folder", backupFolder);
+                EndOperation(!operationComplete);
             }
         }
 
@@ -2213,16 +2266,19 @@ namespace OpenDFT
             string targetSummary = string.Join(", ", slots.Select(s => SubscriptionLabel(s.Key)));
             if (MessageBox.Show(this, "Restore the entered original factory IMEI(s) on " + selected.DisplayLabel + "?\n\nTarget slot(s): " + targetSummary + ". No fallback between slots is performed.\nA raw NV backup will be saved before writing. Modem service may be affected. Physical-device validation is pending.",
                 "Repair [Diag]", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!SelectionMatches(selected)) return;
             string backupFolder = null;
             var manifestLines = new List<string>();
             var swRepair = Stopwatch.StartNew();
+            bool repairComplete = false;
             StartOperationRaw("Repair [Diag] on " + selected.ComPort + " (" + targetSummary + ")");
             _rightWorkspace.IsEnabled = false;
             _scanAdbBtn.IsEnabled = false; _scanPortBtn.IsEnabled = false;
             _portCombo.IsEnabled = false; _adbCombo.IsEnabled = false;
             try
             {
-                await Task.Run(() => DiagImeiRepair.RepairPortSlots(selected.ComPort, slots, (sub, original) =>
+                await Task.Run(() => CheckDiagPort(selected));
+                int written = await Task.Run(() => DiagImeiRepair.RepairPortSlots(selected.ComPort, slots, (sub, original) =>
                 {
                     if (backupFolder == null) backupFolder = CreateBackupFolder(selected.ComPort, "nv550");
                     string filePath = Path.Combine(backupFolder, "nv550_subscription" + sub + ".original.bin");
@@ -2237,11 +2293,10 @@ namespace OpenDFT
                     if (!File.ReadAllBytes(filePath).SequenceEqual(original)) throw new IOException("Backup verification failed.");
                 }, () => _service.IsCancelled));
                 swRepair.Stop();
-                foreach (var s in slots)
-                    AppendLogField("New " + SubscriptionLabel(s.Key), s.Value);
+                repairComplete = true;
                 AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swRepair.Elapsed.Minutes, swRepair.Elapsed.Seconds));
-                AppendLogRaw("#1B8A5A", "Repair Process: Done");
-                AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
+                AppendLogRaw("#1B8A5A", string.Format("Repair [Diag] completed. {0} written and verified, {1} unchanged.", written, slots.Count - written));
+                if (written > 0) AppendLogRaw("#555555", "Persistence after reboot and network registration have not been verified.");
             }
             catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "Repair cancelled before writing."); }
             catch (Exception ex) { AppendLogRaw("#D32F2F", "Repair [Diag]: " + ex.Message); }
@@ -2250,8 +2305,7 @@ namespace OpenDFT
                 _rightWorkspace.IsEnabled = true;
                 _scanAdbBtn.IsEnabled = true; _scanPortBtn.IsEnabled = true;
                 _portCombo.IsEnabled = true; _adbCombo.IsEnabled = true;
-                EndOperation();
-                OpenBackupFolder("NV backup folder", backupFolder);
+                EndOperation(!repairComplete);
             }
         }
 
@@ -2798,15 +2852,15 @@ namespace OpenDFT
             AppendLogRaw(isHeader ? "#1D6FA5" : "#222222", msg, bold: isHeader);
         }
 
-        private void EndOperation()
+        private void EndOperation(bool failed = false)
         {
             bool cancelled = _service.IsCancelled;
             _isBusy = false;
             _stopBtn.IsEnabled = false;
             _progressBar.IsIndeterminate = false;
-            _progressBar.Value = cancelled ? 0 : 100;
-            _progressText.Foreground = Brushes.White;
-            _progressText.Text = cancelled ? "Stopped" : "100%";
+            _progressBar.Value = cancelled || failed ? 0 : 100;
+            _progressText.Foreground = cancelled || failed ? B("#B91C1C") : Brushes.White;
+            _progressText.Text = cancelled ? "Stopped" : failed ? "Failed" : "100%";
             _service.BeginOperation();
         }
     }

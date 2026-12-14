@@ -134,7 +134,7 @@ namespace OpenDFT
 
         public static bool IsValidImei(string value)
         {
-            if (string.IsNullOrEmpty(value) || value.Length != 15 || value.Any(c => c < '0' || c > '9')) return false;
+            if (string.IsNullOrEmpty(value) || value.Length != 15 || value.Any(c => c < '0' || c > '9') || value.All(c => c == '0')) return false;
             int sum = 0;
             for (int i = 0; i < 15; i++)
             {

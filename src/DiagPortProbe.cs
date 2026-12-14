@@ -15,6 +15,7 @@ namespace OpenDFT
         public string MsmVersion { get; set; }
         public string MobileModel { get; set; }
         public string RawSummary { get; set; }
+        public string LegacyImei { get; set; }
         public string Imei1 { get; set; }
         public string Imei2 { get; set; }
         public string WifiMac { get; set; }
@@ -199,8 +200,7 @@ namespace OpenDFT
                         error = comPort + " did not answer the DIAG version request.";
                         return null;
                     }
-                    info.Imei1 = TryReadNvImei(port, 0) ?? TryReadNvImei(port, -1);
-                    info.Imei2 = TryReadNvImei(port, 1);
+                    ReadIdentityArrays(info, subscription => TryReadNvRaw(port, 550, subscription));
                     info.WifiMac = FormatMac(TryReadNvRaw(port, 4678, -1), false);
                     info.BtMac = FormatMac(TryReadNvRaw(port, 447, -1), true);
                 }
@@ -224,9 +224,21 @@ namespace OpenDFT
             catch { return null; }
         }
 
-        private static string TryReadNvImei(SerialPort port, int subscription)
+        internal static void ReadIdentityArrays(DiagDeviceInfo info, Func<int, byte[]> read)
         {
-            return DiagImeiRepair.DecodeImei(TryReadNvRaw(port, 550, subscription));
+            // An indexed read failure must never relabel the legacy record as an indexed one.
+            info.LegacyImei = DescribeIdentity(read(-1));
+            info.Imei1 = DescribeIdentity(read(0));
+            info.Imei2 = DescribeIdentity(read(1));
+        }
+
+        private static string DescribeIdentity(byte[] data)
+        {
+            if (data == null || data.Length != 128) return "Protected / Unavailable";
+            if (DiagImeiRepair.IsEmptyIdentity(data)) return "Empty";
+            string value = DiagImeiRepair.DecodeImei(data);
+            if (!OutputParsers.IsValidImei(value)) return "Unrecognized record";
+            return "***********" + value.Substring(11);
         }
 
         public static ActionResult ReadVersion(string comPort)

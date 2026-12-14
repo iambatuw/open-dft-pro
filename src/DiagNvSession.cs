@@ -34,7 +34,7 @@ namespace OpenDFT
             else
             {
                 request[0] = 0x4b; request[1] = 0x30; request[2] = write ? (byte)2 : (byte)1;
-                request[6] = (byte)(subscription + 1); // DIAG indexed NV uses 1 for SIM 1 and 2 for SIM 2.
+                request[6] = (byte)(subscription + 1); // NV array index, not proof of physical SIM order.
             }
             int idOffset = subscription == -1 ? 1 : 4;
             request[idOffset] = (byte)item; request[idOffset + 1] = (byte)(item >> 8);
