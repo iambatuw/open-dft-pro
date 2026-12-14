@@ -20,12 +20,12 @@ namespace OpenDFT.Tests
             return bytes;
         }
 
-        static byte[] Archive(byte marker, int size = 4096, bool nvram = false)
+        static byte[] Archive(byte marker, int size = 4096, RecoveryPartition partition = RecoveryPartition.EFS)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
-                var members = nvram ? new[] { "nvram" } : new[] { "efs1", "efs2" };
+                var members = partition == RecoveryPartition.EFS ? new[] { "efs1", "efs2" } : new[] { partition.ToString().ToLowerInvariant() };
                 writer.Write(Header("twstreamheader", 40, b => { b[24] = (byte)members.Length; b[32] = 3; }));
                 foreach (var member in members)
                 {
@@ -67,11 +67,19 @@ namespace OpenDFT.Tests
         public static void Run(Action<bool, string> check)
         {
             const string nvTable = "/nvram emmc /dev/block/bootdevice/by-name/nvram flags=display=NVRAM;backup=1";
-            check(Reject(() => TwrpEfs.ParseProfile(Fstab, "test", true)), "NVRAM cannot fall back to EFS");
-            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("backup=1", "backup=0"), "test", true)), "NVRAM requires recovery backup permission");
-            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("by-name/nvram", "by-name/userdata"), "test", true)), "NVRAM rejects mismatched partition");
-            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n" + nvTable, "test", true)), "NVRAM rejects ambiguous definitions");
-            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n/data ext4 /dev/block/foo flags=subpartitionof=/nvram", "test", true)), "NVRAM rejects extra image groups");
+            const string dataTable = "/nvdata emmc /dev/block/by-name/nvdata flags=display=nvdata;backup";
+            const RecoveryPartition dataKind = RecoveryPartition.NVDATA;
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable, "test", dataKind)), "NVDATA cannot fall back to NVRAM");
+            check(Reject(() => TwrpEfs.ParseProfile(dataTable.Replace("emmc", "ext4"), "test", dataKind)), "NVDATA rejects file-based backups");
+            check(Reject(() => TwrpEfs.ParseProfile(dataTable + ";backup=0", "test", dataKind)), "NVDATA rejects conflicting backup flags");
+            check(Reject(() => TwrpEfs.ParseProfile(dataTable + ";subpartitionof=/nvram", "test", dataKind)), "NVDATA rejects grouped partitions");
+            check(Reject(() => TwrpEfs.ParseProfile(dataTable.Replace("by-name/nvdata", "by-name/nvram"), "test", dataKind)),
+                "NVDATA rejects another block target");
+            check(Reject(() => TwrpEfs.ParseProfile(Fstab, "test", RecoveryPartition.NVRAM)), "NVRAM cannot fall back to EFS");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("backup=1", "backup=0"), "test", RecoveryPartition.NVRAM)), "NVRAM requires recovery backup permission");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable.Replace("by-name/nvram", "by-name/userdata"), "test", RecoveryPartition.NVRAM)), "NVRAM rejects mismatched partition");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n" + nvTable, "test", RecoveryPartition.NVRAM)), "NVRAM rejects ambiguous definitions");
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable + "\n/data ext4 /dev/block/foo flags=subpartitionof=/nvram", "test", RecoveryPartition.NVRAM)), "NVRAM rejects extra image groups");
             check(TwrpEfs.Crc(Encoding.ASCII.GetBytes("123456789")) == 0xcbf43926, "TWRP CRC32 reference vector");
             check(Reject(() => TwrpEfs.ParseProfile("/data ext4 /dev/testing/a flags=backup=1","test")), "EFS requires a declared recovery group");
             check(Reject(() => TwrpEfs.ParseProfile(Fstab.Split('\n')[0],"test")), "Missing second EFS image rejected");
@@ -85,7 +93,11 @@ namespace OpenDFT.Tests
             {
                 string uid = "2000", hardware = "TEST-HW1";
                 byte[] device = Archive(1);
-                byte[] nvDevice = Archive(7, 4096, true);
+                byte[] nvDevice = Archive(7, 4096, RecoveryPartition.NVRAM);
+                byte[] dataDevice = Archive(10, 4096, dataKind);
+                const string unmounted = "24 1 0:1 / / rw - rootfs rootfs rw";
+                string mountTable = unmounted, dataLayout = dataTable;
+                int dataRestores = 0;
                 string nvLayout = nvTable;
                 int nvRestores = 0;
                 bool failNvBackup = false;
@@ -102,6 +114,10 @@ namespace OpenDFT.Tests
                         else if (args[3].Contains("ro.boot.serialno")) ok.Stdout = hardware;
                         else if (args[3].Contains("ro.product.device")) ok.Stdout = "test";
                         else if (args[3].Contains("fstab")) ok.Stdout = Fstab + "\n" + nvLayout;
+                        else if (args[3].Contains("/etc/twrp.flags")) ok.Stdout = dataLayout;
+                        else if (args[3] == "readlink -f /dev/block/by-name/nvdata") ok.Stdout = "/dev/block/mmcblk0p12";
+                        else if (args[3] == "cat /sys/class/block/mmcblk0p12/dev") ok.Stdout = "179:12";
+                        else if (args[3] == "cat /proc/self/mountinfo") ok.Stdout = mountTable;
                         else throw new Exception("Unknown probe");
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "efs1")
@@ -114,10 +130,17 @@ namespace OpenDFT.Tests
                         if (failNvBackup) throw new IOException("Simulated backup failure");
                         File.WriteAllBytes(args[4], nvDevice);
                     }
+                    else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "nvdata")
+                        File.WriteAllBytes(args[4], dataDevice);
                     else if (args[2] == "restore")
                     {
                         var incoming = File.ReadAllBytes(args[3]);
-                        if (Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
+                        if (Encoding.ASCII.GetString(incoming, 512 + 44, 16) == "nvdata.emmc.win\0")
+                        {
+                            dataRestores++;
+                            if (!ignore) dataDevice = incoming;
+                        }
+                        else if (Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
                         {
                             nvRestores++;
                             if (!ignore) nvDevice = incoming;
@@ -132,33 +155,83 @@ namespace OpenDFT.Tests
                     return ok;
                 }, () => stop);
                 check(Reject(() => recovery.Probe()), "Non-root recovery rejected");
-                check(Reject(() => recovery.Probe(true)), "NVRAM requires a root recovery");
+                check(Reject(() => recovery.Probe(RecoveryPartition.NVRAM)), "NVRAM requires a root recovery");
+                check(Reject(() => recovery.Probe(dataKind)), "NVDATA requires root TWRP");
                 uid = "0";
                 var profile = recovery.Probe();
-                var nv = recovery.Probe(true);
+                var nv = recovery.Probe(RecoveryPartition.NVRAM);
                 string nvPath = Path.Combine(folder, "nvram.ab");
                 check(recovery.Backup(nv, nvPath).StartsWith("nvram=4096/") &&
-                    TwrpEfs.VerifyBackup(nvPath, () => false, true) == new FileInfo(nvPath).Length,
+                    TwrpEfs.VerifyBackup(nvPath, () => false, RecoveryPartition.NVRAM) == new FileInfo(nvPath).Length,
                     "NVRAM image and offline receipt verified");
                 check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false)) &&
                     Reject(() => recovery.Restore(profile, nvPath, folder, s => {})) &&
                     restores == 0 && nvRestores == 0,
                     "NVRAM cannot be used by EFS verify or restore");
                 Func<string, string> nvFolder = name => Directory.CreateDirectory(Path.Combine(folder, "nv-" + name)).FullName;
+                var data = recovery.Probe(dataKind);
+                string dataPath = Path.Combine(folder, "nvdata.ab");
+                check(recovery.Backup(data, dataPath).StartsWith("nvdata=4096/") &&
+                    TwrpEfs.VerifyBackup(dataPath, () => false, dataKind) == dataDevice.Length,
+                    "NVDATA standalone twrp.flags backup verifies offline");
+                check(Reject(() => TwrpEfs.VerifyBackup(dataPath, () => false, RecoveryPartition.NVRAM)) &&
+                    Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false, dataKind)) &&
+                    Reject(() => recovery.Restore(nv, dataPath, nvFolder("data-as-ram"), s => {})) &&
+                    Reject(() => recovery.Restore(data, nvPath, nvFolder("ram-as-data"), s => {})) && dataRestores == 0 && nvRestores == 0,
+                    "NVDATA and NVRAM receipts are not interchangeable");
+                check(!recovery.Restore(data, dataPath, nvFolder("data-same"), s => {}) && dataRestores == 0,
+                    "NVDATA skips identical content");
+                mountTable = "25 24 179:12 / /other rw - ext4 /dev/alias rw";
+                check(Reject(() => recovery.Probe(dataKind)), "NVDATA detects mounted block device under another path");
+                mountTable = "unknown";
+                check(Reject(() => recovery.Probe(dataKind)), "NVDATA rejects unreadable mount table");
+                mountTable = unmounted;
+                hardware = "TEST-HW2";
+                check(Reject(() => recovery.Restore(recovery.Probe(dataKind), dataPath, nvFolder("data-foreign"), s => {})) &&
+                    dataRestores == 0, "NVDATA rejects a different phone of the same model");
+                hardware = "TEST-HW1";
+                dataLayout = dataTable + "=1";
+                check(Reject(() => recovery.Restore(recovery.Probe(dataKind), dataPath, nvFolder("data-layout"), s => {})) &&
+                    dataRestores == 0, "NVDATA rejects changed recovery definition");
+                dataLayout = dataTable;
+                dataDevice = Archive(11, 8192, dataKind);
+                check(Reject(() => recovery.Restore(data, dataPath, nvFolder("data-size"), s => {})) && dataRestores == 0,
+                    "NVDATA blocks size mismatch");
+                dataDevice = Archive(11, 4096, dataKind);
+                check(Reject(() => recovery.Restore(data, dataPath, nvFolder("data-mounted"), s =>
+                    { if (s.StartsWith("Restoring")) mountTable = "25 24 0:2 / /mnt/vendor/nvdata rw - ext4 /dev/dm-1 rw"; })) &&
+                    dataRestores == 0, "NVDATA checks mounts again immediately before restore");
+                mountTable = unmounted;
+                string savedData = nvFolder("data-success");
+                var previousData = dataDevice;
+                check(recovery.Restore(data, dataPath, savedData, s => {}) && dataRestores == 1 &&
+                    File.ReadAllBytes(Path.Combine(savedData, "before.ab")).SequenceEqual(previousData) &&
+                    File.ReadAllBytes(Path.Combine(savedData, "after.ab")).SequenceEqual(File.ReadAllBytes(dataPath)) &&
+                    TwrpEfs.VerifyBackup(Path.Combine(savedData, "after.ab"), () => false, dataKind) == dataDevice.Length,
+                    "NVDATA same-device restore backs up and verifies read-back");
+                check(recovery.Restore(data, Path.Combine(savedData, "before.ab"), nvFolder("data-rollback"), s => {}) &&
+                    dataDevice.SequenceEqual(previousData) && dataRestores == 2, "NVDATA can restore the automatic recovery copy");
+                ignore = true;
+                check(Reject(() => recovery.Restore(data, dataPath, nvFolder("data-missed"), s => {})) && dataRestores == 3,
+                    "NVDATA failed read-back never retries writes");
+                ignore = false;
+                using (var file = File.OpenWrite(dataPath)) { file.Position = 1600; file.WriteByte(1); }
+                check(Reject(() => recovery.Restore(data, dataPath, nvFolder("data-corrupt"), s => {})) &&
+                    dataRestores == 3 && nvRestores == 0 && restores == 0, "NVDATA modified archive is rejected without affecting other partitions");
                 check(!recovery.Restore(nv, nvPath, nvFolder("same"), s => {}) && nvRestores == 0,
                     "NVRAM identical image skips write");
                 hardware = "TEST-HW2";
-                check(Reject(() => recovery.Restore(recovery.Probe(true), nvPath, nvFolder("other"), s => {})) && nvRestores == 0,
+                check(Reject(() => recovery.Restore(recovery.Probe(RecoveryPartition.NVRAM), nvPath, nvFolder("other"), s => {})) && nvRestores == 0,
                     "NVRAM rejects another phone of the same model");
                 hardware = "TEST-HW1";
                 nvLayout += ";display=Changed";
-                check(Reject(() => recovery.Restore(recovery.Probe(true), nvPath, nvFolder("layout"), s => {})) && nvRestores == 0,
+                check(Reject(() => recovery.Restore(recovery.Probe(RecoveryPartition.NVRAM), nvPath, nvFolder("layout"), s => {})) && nvRestores == 0,
                     "NVRAM rejects changed recovery layout");
                 nvLayout = nvTable;
-                nvDevice = Archive(8, 8192, true);
+                nvDevice = Archive(8, 8192, RecoveryPartition.NVRAM);
                 check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("size"), s => {})) && nvRestores == 0,
                     "NVRAM rejects a different partition size");
-                nvDevice = Archive(8, 4096, true);
+                nvDevice = Archive(8, 4096, RecoveryPartition.NVRAM);
                 failNvBackup = true;
                 check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("failed-before"), s => {})) && nvRestores == 0,
                     "NVRAM requires a successful pre-restore backup");
@@ -177,8 +250,8 @@ namespace OpenDFT.Tests
                 check(recovery.Restore(nv, nvPath, saved, s => {}) && nvRestores == 1 &&
                     File.ReadAllBytes(Path.Combine(saved, "before.ab")).SequenceEqual(oldNv) &&
                     File.ReadAllBytes(Path.Combine(saved, "after.ab")).SequenceEqual(File.ReadAllBytes(nvPath)) &&
-                    TwrpEfs.VerifyBackup(Path.Combine(saved, "before.ab"), () => false, true) == oldNv.Length &&
-                    TwrpEfs.VerifyBackup(Path.Combine(saved, "after.ab"), () => false, true) == nvDevice.Length,
+                    TwrpEfs.VerifyBackup(Path.Combine(saved, "before.ab"), () => false, RecoveryPartition.NVRAM) == oldNv.Length &&
+                    TwrpEfs.VerifyBackup(Path.Combine(saved, "after.ab"), () => false, RecoveryPartition.NVRAM) == nvDevice.Length,
                     "NVRAM same-device restore preserves original and verifies read-back");
                 nvDevice = oldNv;
                 ignore = true;
@@ -191,10 +264,10 @@ namespace OpenDFT.Tests
                 check(Reject(() => recovery.Restore(nv, unbound, nvFolder("no-receipt"), s => {})) && nvRestores == 2,
                     "NVRAM rejects missing receipt");
                 using (var file = File.OpenWrite(nvPath)) { file.Position = 1024; file.WriteByte(1); }
-                check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false, true)), "NVRAM receipt detects changed bytes");
+                check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false, RecoveryPartition.NVRAM)), "NVRAM receipt detects changed bytes");
                 check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("corrupt"), s => {})) && nvRestores == 2,
                     "NVRAM blocks a modified archive before writing");
-                nvDevice = Archive(9, 4096, true);
+                nvDevice = Archive(9, 4096, RecoveryPartition.NVRAM);
                 check(recovery.Restore(nv, Path.Combine(saved, "before.ab"), nvFolder("rollback"), s => {}) &&
                     nvRestores == 3 && nvDevice.SequenceEqual(oldNv), "NVRAM recovery copy can be restored on the same phone");
                 check(TwrpEfs.Inspect(new MemoryStream(Archive(5, 1048576)), profile).Contains("efs2=1048576/"),

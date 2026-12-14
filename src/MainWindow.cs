@@ -806,10 +806,10 @@ namespace OpenDFT
                 ToolTipService.SetShowOnDisabled(unsupported, true);
             }
             AddGridBtn(g2, 0, 1, "Root / Boot", () => { _activeSubTab = "Root / Boot"; RebuildSubTabs(); RenderRightWorkspace(); }, "\uE90F");
-            AddGridBtn(g2, 1, 1, "Backup EFS", async () => await RecoveryEfsAsync(false), "\uE74E");
+            AddGridBtn(g2, 1, 1, "Backup EFS", async () => await RecoveryImageAsync(false), "\uE74E");
             AddGridBtn(g2, 2, 0, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E")
                 .ToolTip = "Saves raw system properties to Backups. May include personal identifiers.";
-            AddGridBtn(g2, 2, 1, "Restore EFS", async () => await RecoveryEfsAsync(true), "\uE896");
+            AddGridBtn(g2, 2, 1, "Restore EFS", async () => await RecoveryImageAsync(true), "\uE896");
             gbTwrp.Content = g2;
             rightToolsStack.Children.Add(gbTwrp);
 
@@ -1175,6 +1175,9 @@ namespace OpenDFT
                 Tuple.Create("nvram_backup", "Backup NVRAM (TWRP)"),
                 Tuple.Create("nvram_restore", "Restore NVRAM (TWRP)"),
                 Tuple.Create("nvram_verify", "Verify NVRAM Backup"),
+                Tuple.Create("nvdata_backup", "Backup NVDATA (TWRP)"),
+                Tuple.Create("nvdata_restore", "Restore NVDATA (TWRP)"),
+                Tuple.Create("nvdata_verify", "Verify NVDATA Backup"),
                 Tuple.Create("adb_dis_upd", "Disable Update (Xiaomi)"),
                 Tuple.Create("adb_en_upd", "Enable Update (Xiaomi)"),
                 Tuple.Create("fb_slot_a", "Set Slot (A)"),
@@ -1187,6 +1190,9 @@ namespace OpenDFT
             _radioOps["nvram_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone NVRAM image.";
             _radioOps["nvram_restore"].ToolTip = "Restore this phone's OpenDFT NVRAM .ab and .binding in TWRP. A recovery copy is saved first.";
             _radioOps["nvram_verify"].ToolTip = "Check the .ab and .binding files on this PC without connecting a phone.";
+            _radioOps["nvdata_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone, unmounted NVDATA image.";
+            _radioOps["nvdata_restore"].ToolTip = "Restore this phone's NVDATA from its OpenDFT .ab and .binding files. A recovery copy is saved first.";
+            _radioOps["nvdata_verify"].ToolTip = _radioOps["nvram_verify"].ToolTip;
             Action updateServices = () =>
             {
                 var model = mtkCombo.SelectedItem as DeviceModelSpec;
@@ -2079,12 +2085,15 @@ namespace OpenDFT
                 case "adb_read": await ReadFullInfoAdbAsync(); break;
                 case "adb_dev_settings": await OpenDeveloperOptionsAsync(); break;
                 case "diag_menu": await OpenSmartTestAsync(); break;
-                case "efs_backup": await RecoveryEfsAsync(false); break;
-                case "efs_restore": await RecoveryEfsAsync(true); break;
-                case "efs_verify": await VerifyEfsBackupAsync(); break;
-                case "nvram_backup": await RecoveryEfsAsync(false, true); break;
-                case "nvram_restore": await RecoveryEfsAsync(true, true); break;
-                case "nvram_verify": await VerifyEfsBackupAsync(true); break;
+                case "efs_backup": await RecoveryImageAsync(false); break;
+                case "efs_restore": await RecoveryImageAsync(true); break;
+                case "efs_verify": await VerifyRecoveryBackupAsync(); break;
+                case "nvram_backup": await RecoveryImageAsync(false, RecoveryPartition.NVRAM); break;
+                case "nvram_restore": await RecoveryImageAsync(true, RecoveryPartition.NVRAM); break;
+                case "nvram_verify": await VerifyRecoveryBackupAsync(RecoveryPartition.NVRAM); break;
+                case "nvdata_backup": await RecoveryImageAsync(false, RecoveryPartition.NVDATA); break;
+                case "nvdata_restore": await RecoveryImageAsync(true, RecoveryPartition.NVDATA); break;
+                case "nvdata_verify": await VerifyRecoveryBackupAsync(RecoveryPartition.NVDATA); break;
                 case "qcn_inspect": await InspectBackupAsync(false); break;
                 case "open_backups": ShowBackups(); break;
                 case "adb_props": await ExportDiagnosticSnapshotAsync(); break;
@@ -2533,10 +2542,10 @@ namespace OpenDFT
                 newerHyperOs ? "Open HyperOS DIAG code" : "Open Xiaomi DIAG code");
         }
 
-        private async Task VerifyEfsBackupAsync(bool nvram = false)
+        private async Task VerifyRecoveryBackupAsync(RecoveryPartition partition = RecoveryPartition.EFS)
         {
             if (_isBusy || _isScanning) return;
-            string kind = nvram ? "NVRAM" : "EFS";
+            string kind = partition.ToString();
             var dialog = new OpenFileDialog { Title = "Verify " + kind + " Backup", Filter = "OpenDFT TWRP " + kind + " (*.ab)|*.ab" };
             if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
             if (dialog.ShowDialog(this) != true || _isBusy || _isScanning) return;
@@ -2545,7 +2554,7 @@ namespace OpenDFT
             bool success = false;
             try
             {
-                long length = await Task.Run(() => TwrpEfs.VerifyBackup(source, () => _service.IsCancelled, nvram));
+                long length = await Task.Run(() => TwrpEfs.VerifyBackup(source, () => _service.IsCancelled, partition));
                 if (_service.IsCancelled) throw new OperationCanceledException();
                 AppendLogField("Archive size", length.ToString("N0") + " bytes");
                 AppendLogRaw("#1B8A5A", "SHA-256 matches the local backup receipt. Phone compatibility unchecked.");
@@ -2556,7 +2565,7 @@ namespace OpenDFT
             finally { EndOperation(!success); }
         }
 
-        private async Task RecoveryEfsAsync(bool restore, bool nvram = false)
+        private async Task RecoveryImageAsync(bool restore, RecoveryPartition partition = RecoveryPartition.EFS)
         {
             string serial = SelectedAdbSerial();
             if (_isBusy || _isScanning || serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
@@ -2564,7 +2573,7 @@ namespace OpenDFT
                 AppendLog("#D32F2F", "Select an ADB device in TWRP recovery with root access.");
                 return;
             }
-            string kind = nvram ? "NVRAM" : "EFS";
+            string kind = partition.ToString();
             string title = (restore ? "Restore " : "Backup ") + kind;
             string source = null;
             if (restore)
@@ -2587,7 +2596,7 @@ namespace OpenDFT
             try
             {
                 var recovery = _service.RecoveryEfs(serial);
-                var profile = await Task.Run(() => recovery.Probe(nvram));
+                var profile = await Task.Run(() => recovery.Probe(partition));
                 string members = string.Join(", ", profile.Members);
                 AppendLogField("TWRP " + kind, members);
                 string notice = restore

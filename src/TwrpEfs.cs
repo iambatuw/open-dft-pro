@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace OpenDFT
 {
+    internal enum RecoveryPartition { EFS, NVRAM, NVDATA }
+
     // Only TWRP's own host backup/restore protocol. Never infer a block path from a model.
     internal sealed class TwrpEfs
     {
@@ -16,7 +18,8 @@ namespace OpenDFT
             internal string Target;
             internal string Binding;
             internal string[] Members;
-            internal bool IsNvram { get { return Target == "nvram"; } }
+            internal RecoveryPartition Partition;
+            internal string BlockPath;
         }
 
         readonly Func<string[], int, ActionResult> run;
@@ -40,7 +43,7 @@ namespace OpenDFT
             return (result.Stdout ?? "").Trim();
         }
 
-        internal Profile Probe(bool nvram = false)
+        internal Profile Probe(RecoveryPartition partition = RecoveryPartition.EFS)
         {
             if (Run(5000, "shell", "id -u") != "0")
                 throw new IOException("A root ADB session in TWRP recovery is required.");
@@ -53,26 +56,58 @@ namespace OpenDFT
                 !Regex.IsMatch(product, @"^[A-Za-z0-9_.-]+$"))
                 throw new IOException("The device identity cannot be verified.");
             string table = Run(5000, "shell", "if [ -s /etc/twrp.fstab ]; then cat /etc/twrp.fstab; else cat /etc/recovery.fstab; fi");
-            return ParseProfile(table, serial + "\n" + hardware + "\n" + product, nvram);
+            if (partition != RecoveryPartition.EFS)
+            {
+                string flags = Run(5000, "shell", "if [ -s /etc/twrp.flags ]; then cat /etc/twrp.flags; fi");
+                if (flags.Length != 0) table += "\n" + flags;
+            }
+            var profile = ParseProfile(table, serial + "\n" + hardware + "\n" + product, partition);
+            if (partition == RecoveryPartition.NVDATA) RequireUnmountedNvdata(profile);
+            return profile;
         }
 
-        internal static Profile ParseProfile(string table, string device, bool nvram = false)
+        private void RequireUnmountedNvdata(Profile profile)
+        {
+            // Compare kernel device numbers as the mount source may use a different symlink.
+            string path = Run(5000, "shell", "readlink -f " + profile.BlockPath);
+            if (!Regex.IsMatch(path, @"\A/dev/block/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z"))
+                throw new IOException("Cannot resolve the NVDATA block device in recovery.");
+            string device = Run(5000, "shell", "cat /sys/class/block/" + Path.GetFileName(path) + "/dev");
+            string mounts = Run(5000, "shell", "cat /proc/self/mountinfo");
+            if (!Regex.IsMatch(device, @"\A[0-9]+:[0-9]+\z") || mounts.Length == 0)
+                throw new IOException("Cannot verify NVDATA mount status.");
+            foreach (var line in mounts.Split('\n'))
+            {
+                string[] fields = line.Trim().Split(' ');
+                if (fields.Length < 10 || !Regex.IsMatch(fields[2], @"^[0-9]+:[0-9]+$") || !line.Contains(" - "))
+                    throw new IOException("Invalid recovery mount information.");
+                if (fields[2] == device || fields[4] == "/nvdata" || fields[4] == "/mnt/vendor/nvdata")
+                    throw new IOException("NVDATA is mounted. Recovery must provide an unmounted image.");
+            }
+        }
+
+        internal static Profile ParseProfile(string table, string device, RecoveryPartition partitionKind = RecoveryPartition.EFS)
         {
             var lines = table.Split('\n').Select(line => line.Split('#')[0].Trim()).Where(line => line.Length > 0).ToList();
-            if (nvram)
+            if (partitionKind != RecoveryPartition.EFS)
             {
                 // Accept only a standalone image offered for backup by this recovery.
-                var entries = lines.Where(line => Regex.IsMatch(line, @"^/nvram(?:\s|$)")).ToArray();
-                if (entries.Length != 1 || lines.Any(line => Regex.IsMatch(line, @"\bsubpartitionof=/nvram(?:;|\s|$)")))
-                    throw new InvalidDataException("No standalone NVRAM backup in this recovery.");
+                if (partitionKind != RecoveryPartition.NVRAM && partitionKind != RecoveryPartition.NVDATA)
+                    throw new ArgumentOutOfRangeException("partitionKind");
+                string name = partitionKind.ToString().ToLowerInvariant();
+                var entries = lines.Where(line => Regex.IsMatch(line, "^/" + name + @"(?:\s|$)")).ToArray();
+                if (entries.Length != 1 || lines.Any(line => Regex.IsMatch(line, @"\bsubpartitionof=/" + name + @"(?:;|\s|$)")))
+                    throw new InvalidDataException("No unique standalone " + partitionKind + " image in this recovery.");
                 var fields = new Regex(@"\s+").Split(entries[0], 4);
                 if (fields.Length != 4 || fields[1] != "emmc" ||
-                    !Regex.IsMatch(fields[2], @"^/dev/block/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*by-name/nvram$") ||
-                    !fields[3].StartsWith("flags=", StringComparison.Ordinal) || fields[3].Contains("subpartitionof=") ||
-                    !fields[3].Substring(6).Split(';').Where(f => f.StartsWith("backup=", StringComparison.Ordinal))
-                        .SequenceEqual(new[] { "backup=1" }))
-                    throw new InvalidDataException("TWRP does not declare a supported NVRAM image backup.");
-                return new Profile { Target = "nvram", Members = new[] { "nvram" },
+                    !Regex.IsMatch(fields[2], @"^/dev/block/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*by-name/" + name + "$") ||
+                    !fields[3].StartsWith("flags=", StringComparison.Ordinal) || fields[3].Contains("subpartitionof="))
+                    throw new InvalidDataException("TWRP does not declare a supported " + partitionKind + " image backup.");
+                var flags = fields[3].Substring(6).Split(';').Select(f => f.Trim())
+                    .Where(f => f == "backup" || f.StartsWith("backup=", StringComparison.Ordinal)).ToArray();
+                if (flags.Length != 1 || (flags[0] != "backup=1" && flags[0] != "backup"))
+                    throw new InvalidDataException("TWRP backup is not enabled for " + partitionKind + ".");
+                return new Profile { Partition = partitionKind, BlockPath = fields[2], Target = name, Members = new[] { name },
                     Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + entries[0])) };
             }
             var roots = lines.Where(line => Regex.IsMatch(line, @"^/efs1?\s") && !line.Contains("subpartitionof=")).ToList();
@@ -213,18 +248,18 @@ namespace OpenDFT
 
         // Offline verification compares the bytes to the original local receipt only.
         // Restore additionally checks the current device profile and TWRP framing.
-        internal static long VerifyBackup(string source, Func<bool> stop, bool nvram = false)
+        internal static long VerifyBackup(string source, Func<bool> stop, RecoveryPartition partition = RecoveryPartition.EFS)
         {
             using (var file = File.OpenRead(source))
             {
-                CheckReceipt(file, source, null, stop, nvram);
+                CheckReceipt(file, source, partition, null, stop);
                 return file.Length;
             }
         }
 
-        static string ReceiptType(bool nvram) { return nvram ? "OpenDFT-NVRAM-v1" : "OpenDFT-EFS-v1"; }
+        static string ReceiptType(RecoveryPartition partition) { return "OpenDFT-" + partition + "-v1"; }
 
-        static void CheckReceipt(Stream file, string source, Profile profile, Func<bool> stop, bool nvram = false)
+        static void CheckReceipt(Stream file, string source, RecoveryPartition partition, string binding, Func<bool> stop)
         {
             if (stop()) throw new OperationCanceledException();
             if (!source.EndsWith(".ab", StringComparison.OrdinalIgnoreCase) || !File.Exists(source + ".binding"))
@@ -246,14 +281,14 @@ namespace OpenDFT
                     throw new InvalidDataException("Cannot read this binding. Check the file and Windows user account.", ex);
                 }
             }
-            if (proof.Length != 3 || proof[0] != ReceiptType(nvram) || !Regex.IsMatch(proof[1], @"\A[A-F0-9]{64}\z") ||
-                (profile != null && proof[1] != profile.Binding) || proof[2] != ArchiveHash(file, stop))
+            if (proof.Length != 3 || proof[0] != ReceiptType(partition) || !Regex.IsMatch(proof[1], @"\A[A-F0-9]{64}\z") ||
+                (binding != null && proof[1] != binding) || proof[2] != ArchiveHash(file, stop))
                 throw new InvalidDataException("Backup, device or partition layout mismatch.");
         }
 
         internal string Backup(Profile profile, string path)
         {
-            if (Probe(profile.IsNvram).Binding != profile.Binding) throw new IOException("Device or partition layout changed.");
+            if (Probe(profile.Partition).Binding != profile.Binding) throw new IOException("Device or partition layout changed.");
             string partial = path + ".partial";
             if (File.Exists(path) || File.Exists(partial) || File.Exists(path + ".binding"))
                 throw new IOException("Backup destination is already in use.");
@@ -261,12 +296,12 @@ namespace OpenDFT
             try
             {
                 Run(300000, "backup", "-f", partial, "--twrp", profile.Target);
-                if (Probe(profile.IsNvram).Binding != profile.Binding) throw new IOException("Device or partition layout changed during backup.");
+                if (Probe(profile.Partition).Binding != profile.Binding) throw new IOException("Device or partition layout changed during backup.");
                 string images;
                 using (var file = File.OpenRead(partial))
                 {
                     images = Inspect(file, profile);
-                    var data = Encoding.UTF8.GetBytes(ReceiptType(profile.IsNvram) + "\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
+                    var data = Encoding.UTF8.GetBytes(ReceiptType(profile.Partition) + "\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
                     var receipt = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
                     using (var bind = new FileStream(path + ".binding", FileMode.CreateNew, FileAccess.Write))
                     {
@@ -289,10 +324,10 @@ namespace OpenDFT
 
         internal bool Restore(Profile profile, string source, string folder, Action<string> status, Action beginWrite = null)
         {
-            string kind = profile.IsNvram ? "NVRAM" : "EFS";
+            string kind = profile.Partition.ToString();
             using (var file = File.OpenRead(source))
             {
-                CheckReceipt(file, source, profile, cancelled, profile.IsNvram);
+                CheckReceipt(file, source, profile.Partition, profile.Binding, cancelled);
                 string expected = Inspect(file, profile);
                 status("Backing up current " + kind + " before restore...");
                 string before = Path.Combine(folder, "before.ab");
@@ -305,9 +340,9 @@ namespace OpenDFT
                     throw new IOException("Read-back destination is already in use.");
                 // Ensure the recovery copy and its Windows-bound receipt can be reopened before writing.
                 using (var rollback = File.OpenRead(before))
-                    CheckReceipt(rollback, before, profile, cancelled, profile.IsNvram);
+                    CheckReceipt(rollback, before, profile.Partition, profile.Binding, cancelled);
                 status("Restoring " + kind + " through TWRP. Keep the device connected.");
-                if (Probe(profile.IsNvram).Binding != profile.Binding)
+                if (Probe(profile.Partition).Binding != profile.Binding)
                     throw new IOException("Device or " + kind + " layout changed.");
                 if (cancelled()) throw new OperationCanceledException();
                 if (beginWrite != null) beginWrite();

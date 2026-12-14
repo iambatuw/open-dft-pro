@@ -194,6 +194,16 @@ try {
         }
         $ops['nvram_restore'].IsChecked = $true
         Test-OfflineButton $groups[$groups.Count-2].Content.Children[1] 'Start' 'TWRP recovery'
+        if ($ops['nvdata_verify'].Content -ne 'Verify NVDATA Backup') { throw "Missing NVDATA verification in $brand" }
+        foreach ($action in 'backup','restore') {
+            $choice = $ops["nvdata_$action"]
+            if (!$choice -or $choice.IsChecked -or $choice.Content -ne "$action NVDATA (TWRP)") {
+                throw "Missing or preselected NVDATA $action in $brand"
+            }
+            $choice.IsChecked = $true
+            if ($ops['nvram_restore'].IsChecked) { throw 'NVDATA selection retained NVRAM restore' }
+            Test-OfflineButton $groups[$groups.Count-2].Content.Children[1] 'Start' 'TWRP recovery'
+        }
     }
     foreach ($brand in 'Xiaomi','GooglePixel') {
         $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]$brand)
