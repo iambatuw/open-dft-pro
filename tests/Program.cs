@@ -399,12 +399,75 @@ namespace OpenDFT.Tests
 
             TestUpdaterControl();
             TestBootReports();
+            TestRootObservations();
             TestDriverService();
             QcnFileTests.Run(Assert);
             TwrpEfsTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
+        }
+
+        private static void TestRootObservations()
+        {
+            string id = Guid.NewGuid().ToString();
+            Func<string, ActionResult> mock = command =>
+            {
+                if (command == "getprop ro.product.device") return new ActionResult { Success = true, Stdout = "example" };
+                if (command == "cat /proc/sys/kernel/random/boot_id") return new ActionResult { Success = true, Stdout = id };
+                if (command == "su -c 'id -u'") return new ActionResult { Success = true, Stdout = "0\n" };
+                throw new Exception("Unexpected command in root check");
+            };
+            var baseline = DeviceService.ObserveRoot("TEST-A", mock);
+            Assert(baseline.Access == "Granted" && baseline.CanCompare, "Root status and boot ID captured separately");
+            bool blocked = false;
+            try { DeviceService.ObserveRoot("TEST-A", mock).Compare(baseline); }
+            catch (InvalidOperationException) { blocked = true; }
+            Assert(blocked, "Two checks on the same boot do not prove persistence");
+            id = Guid.NewGuid().ToString();
+            var next = DeviceService.ObserveRoot("TEST-A", mock);
+            Assert(next.Compare(baseline).Contains("both boot sessions"), "Same device with different boot ID can be compared");
+            next.Access = "Denied";
+            Assert(next.Compare(baseline).Contains("Current boot: Denied"), "Denied access on second boot remains visible");
+            blocked = false;
+            try { DeviceService.ObserveRoot("TEST-B", mock).Compare(baseline); }
+            catch (InvalidOperationException) { blocked = true; }
+            Assert(blocked, "Another phone cannot reuse a root baseline");
+            Assert(!DeviceService.ObserveRoot("192.0.2.1:5555", mock).CanCompare, "A network address is not a stable phone identity");
+            id = "Permission denied";
+            Assert(!DeviceService.ObserveRoot("TEST-A", mock).CanCompare, "Inaccessible boot ID prevents reboot comparison");
+            blocked = false;
+            try
+            {
+                DeviceService.ObserveRoot("TEST-A", command =>
+                {
+                    if (command.EndsWith("boot_id")) id = Guid.NewGuid().ToString();
+                    return mock(command);
+                });
+            }
+            catch (IOException) { blocked = true; }
+            Assert(blocked, "Reboot during status check invalidates observation");
+            Assert(DeviceService.RootAccessStatus(new ActionResult { ExitCode = -1, Error = "timeout" }) == "Unknown" &&
+                DeviceService.RootAccessStatus(new ActionResult { ExitCode = 1, Stderr = "Permission denied" }) == "Denied" &&
+                DeviceService.RootAccessStatus(new ActionResult { ExitCode = 127, Stderr = "su: not found" }) == "su unavailable",
+                "Timeout, permission refusal and missing su are distinct results");
+            Func<string, string> blockReason = text => DeviceService.TempBootBlockReason(OutputParsers.ParseFastbootGetvarAll("TEST-A", text));
+            Assert(blockReason("unlocked: no\nunlocked: yes") != null && blockReason("unlocked: yes\nunlocked: no") != null,
+                "Conflicting lock reports block temporary boot regardless of order");
+            Assert(blockReason("secure: no") != null && blockReason("unlocked: no") != null,
+                "Missing and locked bootloader state block temporary boot");
+            Assert(blockReason("unlocked: yes\nis-userspace: yes") != null, "Fastbootd is not bootloader Fastboot");
+            Assert(blockReason("unlocked: yes\nserialno: TEST-B") != null, "Reported serial must match target");
+            Assert(blockReason("unlocked: yes\nis-userspace: no\nserialno: TEST-A") == null, "Consistent unlocked bootloader passes status check");
+            Assert(!DeviceService.RootAccessGranted(new ActionResult { Success = true, Stdout = "0", Stderr = "Permission denied" }),
+                "Contradictory root probe cannot report granted access");
+            Assert(DeviceService.TempBootAccepted(new ActionResult { Success = true, Stderr = "Sending 'boot.img' OKAY\nBooting    OKAY [  0.5s]\nFinished." }) &&
+                   DeviceService.TempBootAccepted(new ActionResult { Success = true, Stdout = "booting...\r\nOKAY [ 1.0s]" }),
+                "Temporary boot requires a confirmed boot stage, including split-line output");
+            Assert(!DeviceService.TempBootAccepted(new ActionResult { Success = true, Stderr = "Sending 'boot.img' OKAY\nBooting FAILED (remote: rejected)" }) &&
+                   !DeviceService.TempBootAccepted(new ActionResult { Success = true, Stderr = "Sending 'boot.img' OKAY\nFinished." }) &&
+                   !DeviceService.TempBootAccepted(new ActionResult { Success = true, Stdout = "Booting OKAY\nfastboot: error: lost device" }),
+                "Transfer only, errors and remote refusal are not temporary boot confirmation");
         }
 
         private static void TestBootReports()

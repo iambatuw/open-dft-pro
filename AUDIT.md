@@ -22,7 +22,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `Repair [Diag]` | Eski NV 550 ve SIM 1/2 indeksli NV 550 için ayrı girdi ve yedek; yazma yanıtı ve geri okuma karşılaştırması. | Fiziksel modem, SIM eşlemesi ve yeniden başlatma sonrası kalıcılık doğrulanmadı. |
 | `Install Drivers` | Yerel INF/ZIP içinden Windows `pnputil` ile kurulum, USB aygıt hatası taraması | Gerçek UAC/sürücü yükleme canlı sistemde denenmedi. |
 | Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |
-| `Make Root` | Kernel, gerçek `init_boot` varlığı, slot, root ve kilit durumunu analiz eder; `fastboot boot` yalnızca Fastboot kilidi açık raporlarsa çalışır | Uyumlu imaj ve cihaz desteği gerekir |
+| `Root / Boot` | ADB root kontrolü, açılışlar arası karşılaştırma, kilit durumu ve geçici başlatma ayrı işlemlerdir. | Sentetik ADB ve Fastboot yanıtlarıyla sınandı. Fiziksel açılış veya kalıcı root kurulumu yapılmadı. |
 | `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
 
 ## TR Tools PRO ile karşılaştırma
@@ -50,25 +50,29 @@ TR Tools PRO 2.0.6.0 dosyasının SHA-256 değeri önceki incelemeyle eşleşti.
 
 ### ADB Toolkit ve cihaz desteği
 
+TR Tools PRO 2.0.6.0'ın açık Windows ekranında Temp Root, Bootloader Unlock (Temp) ve Bootloader Unlock (Permanent) seçenekleri etkin, MediaTek seçeneği pasif görünüyordu. Windows UI Automation yalnızca ekrandaki durumu doğruladı. REA ile `Read Info` düğmesini koda bağlama denemesinde yerel analiz sağlayıcısı bulunamadı. Hiçbir düğme çalıştırılmadı. Üreticiye özgü kilit açma veya root kodu çıkarılmadı.
+
+OpenDFT'de iki ölçüm aynı açılışa aitse, cihaz bilgileri farklıysa veya açılış kimliği okunamıyorsa yeniden başlatma sonrası karşılaştırma yapılamaz. Root yetkisi bir oturumda gözlenmiş olsa bile bunun hangi yöntemle sağlandığı bilinmez. Fastboot'un başlatma aşamasındaki olumlu yanıtı yalnızca komutun kabul edildiğini gösterir.
+
 - [Android kilit durumu ve OEM desteği](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) ayrı değerlendirilir. Yazılımın kilit açmayı desteklemesi kullanıcı veya üretici onayı anlamına gelmez. Xiaomi yönlendirmesi sadece cihaz üreticisi eşleştiğinde gösterilir. [Developer Options](https://developer.android.com/reference/android/provider/Settings#ACTION_APPLICATION_DEVELOPMENT_SETTINGS) açılmazsa işlem hata bildirir.
 - [Android boot mimarisi](https://source.android.com/docs/core/architecture/partitions/generic-boot) ilk çıkış sürümüne ve donanıma göre değişebilir. Mevcut Android sürümünden bölüm düzeni türetilmez. Çekirdek, slot ve bölüm görünürlüğü ayrı raporlanır. Bu kontrollerin hiçbiri kalıcı veya geçici kilit açma işlemi yapmaz.
 - [Android boot imaj başlığı](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) v0–v4 için temel sınırlar kontrol edilir. Sentetik v2 ve v4 örnekleriyle denendi. Başlık denetimi üretici imzası veya cihaz uyumluluğu denetimi sağlamaz.
 
 ## Çevrimdışı kontrol sonuçları
 
-REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.337 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
+REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.376 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
 
 | İnceleme | Kanıt | Sonuç ve kapsam |
 | --- | --- | --- |
 | TR Tools PRO | `inspect-native-exports` ve `inspect-pe-resources` | Dışa aktarılan işlev sayısı sıfır. Dokuz kaynakta uygulama kodu görülmedi. IMEI veya EFS işlem kodu elde edilmedi. Dahili işlevlerin davranışı belirlenemedi. |
-| OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair, DiagPortProbe, NvBackupService, DeviceService ve DriverService için üye taraması tamamlandı. Seçilen yedi sınıfta 373 metot kaydı bulundu. Bu bulgu telefon testi yerine geçmez. |
+| OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair, DiagPortProbe, NvBackupService, DeviceService ve DriverService için üye taraması tamamlandı. Seçilen yedi sınıfta 385 metot kaydı bulundu. Bu bulgu telefon testi yerine geçmez. |
 | Yedek bütünlüğü | Sentetik TWRP arşivleri ve ADB yanıtları | Yedek alırken cihaz değiştiğinde arşiv yayımlanmadı. Eksik, bozuk veya aşırı büyük kayıt ve değiştirilmiş arşiv reddedildi. Doğrulama sırasında durdurma sınandı. |
 
-- 226 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
+- Aynı derleme üç kez sınandı. Her turda 243 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
 - [ADB hedef seçimi](https://developer.android.com/tools/adb) için bağlantı sırası, aynı seri numarasıyla gelen yeni bağlantı ve birden çok aynı seri numarası denendi. Fastboot ve USB seçimlerinde bağlantı kaybı ve port sırası değişimi de sınandı. Başka bir cihaz otomatik seçilmedi.
 - Sürücü ZIP testleri mevcut klasörü koruma, yinelenen dosya, işlem iptali ve dizin dışına çıkmayı kapsar. [PnPUtil dönüş kodlarına](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-return-values) göre 259 kurulum başarısı sayılmaz. UAC iptali ve hata sonuçları da başarıdan ayrılır.
-- WPF denetimi 49 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 147 yerleşim kontrolü ve 31 çevrimdışı düğme testi geçti.
-- CSV'deki 642 satır, tekrarlanan kontrolleri de sayar. 197 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 346 radyo seçeneğinden 312'si 40 işlem anahtarıyla eşleşti. 34'ü mod veya başka ayar seçimleriydi. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
+- WPF denetimi 49 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 147 yerleşim kontrolü ve 43 çevrimdışı düğme testi geçti.
+- CSV'deki 672 satır, tekrarlanan kontrolleri de sayar. 211 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 362 radyo seçeneğinden 328'i 42 işlem anahtarıyla eşleşti. 34'ü mod veya başka ayar seçimleriydi. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
 - ADB ve Fastboot hata satırlarının cihaz sayılması ve yanlış bağlantı türüyle işlem başlatılması için regresyon testleri eklendi. APK kurulumu açık başarı yanıtı gerektirir. Cihaz özellikleri yedeği benzersiz bir klasöre kaydedilir ve kişisel bilgiler içerebilir.
 - Unisoc için [PacTool](https://github.com/ofsgit/PacTool) ve [PAC ayrıştırıcısı](https://github.com/pentestpartners/firmwareparsers/blob/main/unisoc_pac_parser.py) ile karşılaştırılan düzende dosya boyutu, kayıt sınırları ve iki CRC denetlenir. Testler sentetik paketlerle yapıldı.
 - Samsung için [TAR.MD5 biçimi](https://fileinfo.com/extension/tar.md5) ve [paket oluşturma örneği](https://github.com/minhmc2007/Samsung-Firmware-Maker) incelendi. TAR başlıkları, dosya sınırları, bitiş blokları ve varsa desteklenen MD5 eki denetlenir. Windows tar ile oluşturulan bir arşiv, MD5 ekiyle ve eksiz olarak ayrıca okundu. Üretici imzası, gerçek cihaz uyumu ve tüm paket türleri doğrulanmadı.

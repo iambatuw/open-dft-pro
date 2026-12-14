@@ -78,7 +78,7 @@ namespace OpenDFT
 
         // A standalone init_boot has a ramdisk but no kernel. It cannot serve as a boot image.
         // Only check the basic Android header and payload bounds, not device compatibility.
-        private static void CheckBootImage(string path)
+        internal static void CheckBootImage(string path)
         {
             using (var input = new BinaryReader(File.OpenRead(path)))
             {

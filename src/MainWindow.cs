@@ -62,7 +62,7 @@ namespace OpenDFT
         private Border _xiaomiMtpBanner;
         private TextBox _flashPartBox;
         private TextBox _flashFileBox;
-        private TextBox _tempBootImgBox;
+        private RootObservation _rootBaseline;
         private ComboBox _erasePartCombo;
         private TextBox _sideloadZipBox;
         private ListBox _pkgListBox;
@@ -441,7 +441,7 @@ namespace OpenDFT
             switch (brand)
             {
                 case BrandTab.Xiaomi:
-                    return new[] { "Xiaomi Special", "Adb Services", "MediaTek", "Flash EDL", "Service EDL", "Make Root", "Fastboot" };
+                    return new[] { "Xiaomi Special", "Adb Services", "MediaTek", "Flash EDL", "Service EDL", "Root / Boot", "Fastboot" };
                 case BrandTab.Qualcomm:
                     return new[] { "General", "Diag & QCN", "EDL Service", "Adb Toolkit", "Fastboot Toolkit", "Sideload Toolkit" };
                 case BrandTab.Huawei:
@@ -459,7 +459,7 @@ namespace OpenDFT
                 case BrandTab.Rockchip:
                     return new[] { "Services", "Loader / Fastboot" };
                 case BrandTab.GooglePixel:
-                    return new[] { "Fastboot / Factory", "Make Root (init_boot)", "ADB Services" };
+                    return new[] { "Fastboot / Factory", "Root / Boot", "ADB Services" };
                 default:
                     return new[] { "Services" };
             }
@@ -561,7 +561,7 @@ namespace OpenDFT
                 SetWorkspace(edl, true);
                 return;
             }
-            if (_activeSubTab.Contains("Make Root")) { RenderMakeRootWorkspace(); return; }
+            if (_activeSubTab == "Root / Boot") { RenderRootWorkspace(); return; }
             if (_activeSubTab.Contains("XML") || _activeSubTab == "Flash EDL" || _activeSubTab.Contains("Scatter")) { RenderFirmwareInspectorWorkspace(_activeSubTab.Contains("Scatter")); return; }
             if (_activeSubTab == "Flash (Odin)") { RenderSamsungOdinInspectorWorkspace(); return; }
             if (_activeSubTab == "Flash (.pac)") { RenderUnisocPacWorkspace(); return; }
@@ -789,7 +789,7 @@ namespace OpenDFT
                 unsupported.ToolTip = "Unavailable. OpenDFT has no verified EFS reset method for this device.";
                 ToolTipService.SetShowOnDisabled(unsupported, true);
             }
-            AddGridBtn(g2, 0, 1, "Make Root", () => { _activeSubTab = "Make Root"; RebuildSubTabs(); RenderRightWorkspace(); }, "\uE90F");
+            AddGridBtn(g2, 0, 1, "Root / Boot", () => { _activeSubTab = "Root / Boot"; RebuildSubTabs(); RenderRightWorkspace(); }, "\uE90F");
             AddGridBtn(g2, 1, 1, "Backup EFS", async () => await RecoveryEfsAsync(false), "\uE74E");
             AddGridBtn(g2, 2, 0, "Backup Device Props", async () => await ExportDiagnosticSnapshotAsync(), "\uE74E")
                 .ToolTip = "Saves raw system properties to Backups. May include personal identifiers.";
@@ -1139,7 +1139,7 @@ namespace OpenDFT
                 Tuple.Create("adb_read", "Read Information (ADB)"),
                 Tuple.Create("fb_read", "Read Information (Fastboot)"),
                 Tuple.Create("ports_scan", "Scan MTK BROM / Preloader Port"),
-                Tuple.Create("adb_temproot", "Analyze Temp Root & GKI"),
+                Tuple.Create("adb_boot_layout", "Check Boot Layout"),
                 Tuple.Create("adb_avb", "Check Bootloader / Vbmeta State"),
                 Tuple.Create("adb_radio", "Read Baseband / SIM Status"),
                 Tuple.Create("adb_dis_upd", "Disable Update(adb)"),
@@ -1444,49 +1444,102 @@ namespace OpenDFT
             return grid;
         }
 
-        private void RenderMakeRootWorkspace()
+        private void RenderRootWorkspace()
         {
             var stack = new StackPanel();
-            var gb = CreateDftGroupBox(_activeBrand + " > " + _activeSubTab + " — Make Root / Temp Root");
-            var sp = new StackPanel();
+            var root = CreateDftGroupBox("Root Access [ADB]");
+            var rootGrid = CreateTwoColumnBlueGrid();
+            AddGridBtn(rootGrid, 0, 0, "Check Root", async () => await CheckRootAsync(false), "\uE946")
+                .ToolTip = "Check current access. Your root manager may ask for permission.";
+            AddGridBtn(rootGrid, 0, 1, "Verify After Reboot", async () => await CheckRootAsync(true), "\uE72C")
+                .ToolTip = "Compare access after a normal reboot of the same phone. This button does not reboot it.";
+            root.Content = rootGrid;
+            stack.Children.Add(root);
 
-            sp.Children.Add(new TextBlock
+            var loader = CreateDftGroupBox("Bootloader");
+            loader.Margin = new Thickness(0, 6, 0, 6);
+            var loaderGrid = CreateTwoColumnBlueGrid();
+            AddGridBtn(loaderGrid, 0, 0, "OEM Unlock Check", async () => await ReadBootloaderAndAvbAsync(), "\uE72E");
+            AddGridBtn(loaderGrid, 0, 1, "Developer Options", async () => await OpenDeveloperOptionsAsync(), "\uE713");
+            loader.Content = loaderGrid;
+            stack.Children.Add(loader);
+
+            var temp = CreateDftGroupBox("Temporary Boot [Fastboot]");
+            var panel = new StackPanel();
+            var picker = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var path = new TextBox { Height = 26, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center,
+                IsReadOnly = true, BorderBrush = B(ColBorderDark), Padding = new Thickness(4, 0, 4, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(path, "Boot image");
+            var browse = CreateDftBlueButton("Browse .img", 26);
+            browse.Width = 104;
+            browse.Margin = new Thickness(6, 0, 0, 0);
+            DockPanel.SetDock(browse, Dock.Right);
+            picker.Children.Add(browse);
+            picker.Children.Add(path);
+            panel.Children.Add(picker);
+            var buttons = CreateTwoColumnBlueGrid();
+            AddGridBtn(buttons, 0, 0, "Check Layout [ADB]", async () => await ReadBootLayoutAsync(), "\uE946");
+            var start = AddGridBtn(buttons, 0, 1, "Temp Boot (RAM)", async () => await ConfirmTempBootAsync(path.Text), "\uE768");
+            start.IsEnabled = false;
+            browse.Click += (s, e) =>
             {
-                Text = "Auto with adb checks the kernel, boot layout and bootloader state. Temp Boot (RAM) requires a compatible boot image and a confirmed unlocked bootloader.",
-                Foreground = B("#444444"),
-                FontSize = 11,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
+                if (_isBusy || _isScanning) return;
+                string file = SelectBootImage();
+                if (file == null) return;
+                path.Clear();
+                start.IsEnabled = false;
+                try
+                {
+                    SafetyGuard.CheckBootImage(file);
+                    path.Text = file;
+                    path.CaretIndex = path.Text.Length;
+                    start.IsEnabled = true;
+                }
+                catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            };
+            _clearTargetInputs = () => { path.Clear(); start.IsEnabled = false; };
+            panel.Children.Add(buttons);
+            panel.Children.Add(new TextBlock { Text = "Requires an unlocked bootloader and a compatible boot image. Root access is checked separately.",
+                TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = B("#505960"), Margin = new Thickness(0, 2, 0, 0) });
+            temp.Content = panel;
+            stack.Children.Add(temp);
+            SetWorkspace(stack, true);
+        }
 
-            var autoRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            var analyzeBtn = CreateDftBlueButton("Auto with adb (Analyze Temp Root / GKI)", 26);
-            analyzeBtn.Width = 280;
-            analyzeBtn.Margin = new Thickness(0, 0, 8, 0);
-            analyzeBtn.Click += async (s, e) => await RunTempRootAnalysisAsync();
-            autoRow.Children.Add(analyzeBtn);
-
-            sp.Children.Add(autoRow);
-
-            sp.Children.Add(new TextBlock { Text = "Patched Image (.img) for Temp RAM Boot (fastboot boot):", FontSize = 11, Foreground = B("#333333"), Margin = new Thickness(0, 0, 0, 4) });
-            var dock = new StackPanel();
-            var browse = new Button { Content = "Browse .img", Width = 88, Height = 25, Margin = new Thickness(6, 0, 6, 0), Style = StyleGray, FontSize = 11 };
-            browse.Click += (s, e) => { var dlg = new OpenFileDialog { Filter = "Android boot image with kernel (*.img)|*.img" }; if (dlg.ShowDialog() == true) _tempBootImgBox.Text = dlg.FileName; };
-
-            var bootBtn = CreateDftBlueButton("Temp Boot (RAM)", 25);
-            bootBtn.Width = 155;
-            bootBtn.Click += async (s, e) => await RunGuardedFastbootAction("fastboot_boot_image", "Temp RAM Boot (.img)", localFile: _tempBootImgBox.Text);
-            _tempBootImgBox = new TextBox { Height = 25, BorderBrush = B(ColBorderDark), Padding = new Thickness(4, 2, 4, 2) };
-            dock.Children.Add(_tempBootImgBox);
-            var actionRow = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-            actionRow.Children.Add(browse);
-            actionRow.Children.Add(bootBtn);
-            dock.Children.Add(actionRow);
-            sp.Children.Add(dock);
-
-            gb.Content = sp;
-            stack.Children.Add(gb);
-            SetWorkspace(stack);
+        private async Task CheckRootAsync(bool compare)
+        {
+            if (_isBusy || _isScanning) return;
+            string serial = SelectedAdbSerial();
+            if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
+            if (compare && (_rootBaseline == null || _rootBaseline.Serial != serial))
+            {
+                AppendLogRaw("#D32F2F", "Run Check Root on this device first.");
+                return;
+            }
+            string transport = _adbDevices[_adbCombo.SelectedIndex].TransportId;
+            bool complete = false;
+            StartOperationRaw(compare ? "Verify After Reboot [ADB]" : "Check Root [ADB]", true);
+            try
+            {
+                if (!compare) _rootBaseline = null;
+                var current = await Task.Run(() => _service.ReadRootObservation(serial));
+                if (_service.IsCancelled) return;
+                if (!HasAndroid(serial) || transport != _adbDevices[_adbCombo.SelectedIndex].TransportId)
+                    throw new IOException("ADB selection changed. Repeat the root check.");
+                AppendLogField("Product", current.Product);
+                AppendLogField("Root access", current.Access);
+                if (current.Access == "Unknown") throw new IOException("No reliable root response. Check the device prompt.");
+                if (compare) AppendLogField("Reboot check", current.Compare(_rootBaseline));
+                else if (current.CanCompare)
+                {
+                    _rootBaseline = current;
+                    AppendLogField("Reboot check", "Baseline recorded for this session.");
+                }
+                else AppendLogField("Reboot check", "Boot ID or stable device identity unavailable.");
+                complete = true;
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
+            finally { EndOperation(!complete); }
         }
 
         private void RenderBrandSpecificRadioWorkspace()
@@ -1512,7 +1565,9 @@ namespace OpenDFT
             {
                 Tuple.Create("adb_read", "Read Info [adb]"),
                 Tuple.Create("fb_read", "Read Info [Fastboot]"),
-                Tuple.Create("adb_temproot", "Temp Root Check"),
+                Tuple.Create("adb_boot_layout", "Check Boot Layout"),
+                Tuple.Create("adb_root_status", "Check Root"),
+                Tuple.Create("adb_root_recheck", "Verify After Reboot"),
                 Tuple.Create("adb_avb", "OEM Unlock Check"),
                 Tuple.Create("adb_dev_settings", "Developer Options"),
                 Tuple.Create("adb_radio", "Read Baseband / Telephony"),
@@ -1986,7 +2041,9 @@ namespace OpenDFT
                 case "adb_en_upd": await RestoreXiaomiUpdatesAsync(); break;
                 case "fb_parts": await ShowFastbootTableAsync(false); break;
                 case "fb_slots": await ShowFastbootTableAsync(true); break;
-                case "adb_temproot": await RunTempRootAnalysisAsync(); break;
+                case "adb_boot_layout": await ReadBootLayoutAsync(); break;
+                case "adb_root_status": await CheckRootAsync(false); break;
+                case "adb_root_recheck": await CheckRootAsync(true); break;
                 case "adb_avb": await ReadBootloaderAndAvbAsync(); break;
                 case "adb_radio": await ReadRadioDiagAsync(adbOnly: true); break;
                 case "adb_dis_upd": await DisableXiaomiUpdatesAsync(); break;
@@ -2187,8 +2244,8 @@ namespace OpenDFT
             if (_portCombo.Items.Count == 0)
                 _portCombo.Items.Add(_scanErrors[1] == null && _scanErrors[2] == null ? "No port" : "Port scan failed");
             _portCombo.SelectedIndex = fastboot.Count + ports.Count == 0 ? 0 : pi;
-            if (_clearTargetInputs != null && ((priorPort != null && pi < 0) ||
-                (priorPort == null && pi >= fastboot.Count))) _clearTargetInputs();
+            if (_clearTargetInputs != null && (((priorPort != null || priorFb != null) && pi < 0) ||
+                (priorPort == null && priorFb == null && pi >= 0))) _clearTargetInputs();
             if (_fastbootTable != null && (priorFb == null || pi < 0)) _fastbootTable.Visibility = Visibility.Collapsed;
         }
 
@@ -2947,26 +3004,48 @@ namespace OpenDFT
             finally { EndOperation(!complete); }
         }
 
-        private async Task BrowseAndTempBootImgAsync()
+        private string SelectBootImage()
         {
             var dlg = new OpenFileDialog { Filter = "Android boot image with kernel (*.img)|*.img" };
-            if (dlg.ShowDialog() == true)
-                await RunGuardedFastbootAction("fastboot_boot_image", "Temp RAM Boot (fastboot boot)", localFile: dlg.FileName);
+            return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+        }
+
+        private async Task BrowseAndTempBootImgAsync()
+        {
+            if (_isBusy || _isScanning) return;
+            string serial = SelectedFastbootSerial();
+            if (serial == null) { AppendLogRaw("#D32F2F", "Select the Fastboot device in the PORT list."); return; }
+            string file = SelectBootImage();
+            if (file == null) return;
+            if (serial != SelectedFastbootSerial()) { AppendLogRaw("#D32F2F", "Fastboot selection changed."); return; }
+            await ConfirmTempBootAsync(file);
+        }
+
+        private async Task ConfirmTempBootAsync(string path)
+        {
+            if (_isBusy || _isScanning) return;
+            try
+            {
+                // Prevent replacing the selected image between confirmation and handoff to Fastboot.
+                using (File.OpenRead(path))
+                    await RunGuardedFastbootAction("fastboot_boot_image", "Temp Boot (RAM)", localFile: path);
+            }
+            catch (Exception ex) { AppendLogRaw("#D32F2F", "Temp Boot: " + ex.Message); }
         }
 
         private Task ReadBootloaderAndAvbAsync() { return ReadBootReportAsync(false); }
-        private Task RunTempRootAnalysisAsync() { return ReadBootReportAsync(true); }
+        private Task ReadBootLayoutAsync() { return ReadBootReportAsync(true); }
 
-        private async Task ReadBootReportAsync(bool includeRoot)
+        private async Task ReadBootReportAsync(bool includeLayout)
         {
             if (_isBusy || _isScanning) return;
             string serial = SelectedAdbSerial();
             if (!HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device."); return; }
-            StartOperationRaw(includeRoot ? "Temp Root Check" : "OEM Unlock Check", true);
+            StartOperationRaw(includeLayout ? "Check Boot Layout" : "OEM Unlock Check", true);
             bool success = false;
             try
             {
-                var report = await Task.Run(() => includeRoot ? _service.ReadTempRootAnalysis(serial) : _service.ReadBootStatus(serial));
+                var report = await Task.Run(() => includeLayout ? _service.ReadBootLayout(serial) : _service.ReadBootStatus(serial));
                 if (_service.IsCancelled) return;
                 if (!HasAndroid(serial)) throw new IOException("ADB device selection changed.");
                 foreach (var line in report.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -3200,11 +3279,14 @@ namespace OpenDFT
                 var res = await Task.Run(() => _service.ExecuteSafeAction(req));
                 if (req.ActionId == "adb_install_apk" && !DiagPortProbe.InstallConfirmed(res))
                     throw new IOException(DiagPortProbe.FormatInstallFailure(res));
+                if (_service.IsCancelled) return;
                 completed = res.Success;
                 if (res.Success)
                 {
                     string combined = string.Join("\n", new[] { res.Stdout, res.Stderr }.Where(s => !string.IsNullOrWhiteSpace(s)));
                     AppendLogRaw("#1B8A5A", string.IsNullOrEmpty(combined) ? req.Title + " -> OK" : combined);
+                    if (req.ActionId == "fastboot_boot_image")
+                        AppendLogField("Temp Boot", "Fastboot accepted the image. Android startup and root access remain unverified.");
                 }
                 else AppendLogRaw("#D32F2F", !string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
             }

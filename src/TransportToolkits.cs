@@ -147,8 +147,10 @@ namespace OpenDFT
             var grid = CreateTwoColumnBlueGrid();
             AddGridBtn(grid, 0, 0, "OEM Unlock Check", async () => await ReadBootloaderAndAvbAsync(), "\uE72E")
                 .ToolTip = "Read OEM unlock support, bootloader state and Verified Boot. No unlock or reset.";
-            AddGridBtn(grid, 0, 1, "Temp Root Check", async () => await RunTempRootAnalysisAsync(), "\uE946")
-                .ToolTip = "Check the active slot, visible boot images, kernel and root access. No image is started.";
+            AddGridBtn(grid, 0, 1, "Check Boot Layout", async () => await ReadBootLayoutAsync(), "\uE946")
+                .ToolTip = "Read the active slot, visible boot partitions and kernel. No image is started.";
+            AddGridBtn(grid, 1, 0, "Check Root", async () => await CheckRootAsync(false), "\uE946");
+            AddGridBtn(grid, 1, 1, "Verify After Reboot", async () => await CheckRootAsync(true), "\uE72C");
             group.Content = grid;
             return group;
         }

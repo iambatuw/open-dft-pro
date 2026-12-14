@@ -324,6 +324,12 @@ namespace OpenDFT
                     Regex.IsMatch(key, @"^(?:error|warning|fastboot|failed|info)(?:$|:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
                     key.Equals("finished", StringComparison.OrdinalIgnoreCase))
                     continue;
+                string prior;
+                if ((key.Equals("unlocked", StringComparison.OrdinalIgnoreCase) ||
+                     key.Equals("is-userspace", StringComparison.OrdinalIgnoreCase) ||
+                     key.Equals("serialno", StringComparison.OrdinalIgnoreCase)) &&
+                    info.RawVars.TryGetValue(key, out prior) && !string.Equals(prior, val, StringComparison.OrdinalIgnoreCase))
+                    val = "conflict";
                 info.RawVars[key] = val;
             }
 

@@ -164,6 +164,23 @@ try {
     $log.Blocks.Clear()
     $cit.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
     if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('authorized ADB device')) { throw 'Hardware test needs authorized ADB' }
+    foreach ($brand in 'Xiaomi','GooglePixel') {
+        $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]$brand)
+        $type.GetField('_activeSubTab',$flags).SetValue($window,'Root / Boot')
+        $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+        $groups = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content.Children
+        if ($groups.Count -ne 3 -or $groups[0].Header.Text -ne 'Root Access [ADB]' -or
+            $groups[1].Header.Text -ne 'Bootloader' -or $groups[2].Header.Text -ne 'Temporary Boot [Fastboot]') {
+            throw "Root and temporary boot controls are mixed on $brand"
+        }
+        Test-OfflineButton $groups[0].Content.Children[0] 'Check Root' 'authorized ADB'
+        Test-OfflineButton $groups[0].Content.Children[1] 'Verify After Reboot' 'authorized ADB'
+        Test-OfflineButton $groups[1].Content.Children[0] 'OEM Unlock Check' 'authorized ADB'
+        Test-OfflineButton $groups[1].Content.Children[1] 'Developer Options' 'authorized ADB'
+        $temp = $groups[2].Content.Children[1].Children
+        Test-OfflineButton $temp[0] 'Check Layout [ADB]' 'authorized ADB'
+        if ($temp[1].IsEnabled) { throw 'Temp Boot enabled without an image' }
+    }
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Qualcomm)
     $type.GetField('_activeSubTab',$flags).SetValue($window,'Diag & QCN')
     $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
@@ -194,7 +211,9 @@ try {
             if ($ops.ContainsKey('fb_read') -or !$ops.ContainsKey('adb_reb_side')) { throw 'Wrong ADB actions' }
             $checks = $workspace.Children[2].Content.Children
             Test-OfflineButton $checks[0] 'OEM Unlock Check' 'authorized ADB'
-            Test-OfflineButton $checks[1] 'Temp Root Check' 'authorized ADB'
+            Test-OfflineButton $checks[1] 'Check Boot Layout' 'authorized ADB'
+            Test-OfflineButton $checks[2] 'Check Root' 'authorized ADB'
+            Test-OfflineButton $checks[3] 'Verify After Reboot' 'authorized ADB'
             $ops['adb_dev_settings'].IsChecked = $true
             Test-OfflineButton $start 'Start' 'authorized ADB'
             $ops['adb_read'].IsChecked = $true

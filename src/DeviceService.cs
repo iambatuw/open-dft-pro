@@ -341,7 +341,7 @@ namespace OpenDFT
                 BatteryHealth = bHealth,
                 BatteryVoltage = bVolt,
                 UsbConfig = FirstProp(props, new[] { "sys.usb.config", "persist.sys.usb.config" }, "-"),
-                RootStatus = RootAccessGranted(suRes) ? "Granted" : "Denied",
+                RootStatus = RootAccessStatus(suRes),
                 SamsungCsc = FirstProp(props, new[] { "ro.csc.sales_code", "ril.sales_code" }, "-"),
                 KnoxWarrantyBit = FirstProp(props, new[] { "ro.boot.warranty_bit", "ro.warranty_bit" }, "-"),
                 OneUiVersion = oneUiLabel,
@@ -363,7 +363,45 @@ namespace OpenDFT
 
         public static bool RootAccessGranted(ActionResult result)
         {
-            return result != null && result.Success && string.Equals((result.Stdout ?? "").Trim(), "0", StringComparison.Ordinal);
+            return result != null && result.Success && result.ExitCode == 0 &&
+                string.Equals((result.Stdout ?? "").Trim(), "0", StringComparison.Ordinal) &&
+                !Regex.IsMatch(result.Stderr + "\n" + result.Error, @"(?i)\b(?:denied|rejected|failed|error)\b");
+        }
+
+        internal static string RootAccessStatus(ActionResult result)
+        {
+            if (RootAccessGranted(result)) return "Granted";
+            if (result == null || result.ExitCode < 0) return "Unknown";
+            if (result.Success && Regex.IsMatch((result.Stdout ?? "").Trim(), @"^[1-9][0-9]*$")) return "Not granted";
+            string error = result.Stderr + "\n" + result.Error;
+            if (Regex.IsMatch(error, @"(?i)\bsu\b.*(?:not found|inaccessible)")) return "su unavailable";
+            if (Regex.IsMatch(error, @"(?i)\b(?:permission denied|access denied|request rejected)\b")) return "Denied";
+            return "Unknown";
+        }
+
+        internal static RootObservation ObserveRoot(string serial, Func<string, ActionResult> shell)
+        {
+            var product = shell("getprop ro.product.device");
+            if (!product.Success || !Regex.IsMatch((product.Stdout ?? "").Trim(), @"^[A-Za-z0-9._-]+$"))
+                throw new IOException("Cannot confirm device product.");
+            const string bootIdQuery = "cat /proc/sys/kernel/random/boot_id";
+            var before = shell(bootIdQuery);
+            var access = shell("su -c 'id -u'");
+            var after = shell(bootIdQuery);
+            Guid id = Guid.Empty, last = Guid.Empty;
+            bool firstOk = before.Success && Guid.TryParseExact((before.Stdout ?? "").Trim(), "D", out id);
+            bool lastOk = after.Success && Guid.TryParseExact((after.Stdout ?? "").Trim(), "D", out last);
+            if (firstOk != lastOk || id != last) throw new IOException("Boot session changed during the root check.");
+            return new RootObservation { Serial = serial, Product = product.Stdout.Trim(), BootId = id, Access = RootAccessStatus(access) };
+        }
+
+        internal RootObservation ReadRootObservation(string serial)
+        {
+            return ObserveRoot(serial, command =>
+            {
+                ThrowIfCancelled();
+                return ReadRawShellDiagnostic(serial, command, command.StartsWith("su ") ? 15000 : 5000);
+            });
         }
 
         private void ReadReadOnlyImeiViaAdb(string serial, Dictionary<string, string> props, bool hasRoot, out string imei1, out string imei2)
@@ -626,21 +664,16 @@ namespace OpenDFT
             return BootStatusReport(ReadBootProperties(serial));
         }
 
-        public string ReadTempRootAnalysis(string serial)
+        public string ReadBootLayout(string serial)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
             var props = ReadBootProperties(s);
             var unameRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "uname -r" }, 5000);
-            var suRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "su -c 'id -u'" }, 5000);
-            var magiskRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "magisk -v" }, 5000);
             var images = ReadRawShellDiagnostic(s, "ls -1 /dev/block/by-name", 5000);
             string kernel = !unameRes.Success || string.IsNullOrWhiteSpace(unameRes.Stdout) ? "Unknown" : unameRes.Stdout.Trim();
-            string suState = RootAccessGranted(suRes) ? "Root Granted (uid 0)" : "Root Not Granted";
-            string magiskVer = (magiskRes.Success && !string.IsNullOrWhiteSpace(magiskRes.Stdout)) ? magiskRes.Stdout.Trim() : "None detected";
             var sb = new StringBuilder();
             sb.AppendLine(BootStatusReport(props));
             sb.AppendLine("Kernel: " + kernel);
-            sb.AppendLine("Current root: " + suState + " | Magisk: " + magiskVer);
             sb.AppendLine("Visible boot partitions: " + VisibleBootImages(images, ActiveBootSlot(props)));
             sb.AppendLine("First API: " + FirstProp(props, new[] { "ro.product.first_api_level" }, "Unknown"));
             sb.AppendLine("GKI: Compatibility unverified");
@@ -815,6 +848,28 @@ namespace OpenDFT
                 return FirmwareInspector.InspectTar(fs, tarPath.EndsWith(".tar.md5", StringComparison.OrdinalIgnoreCase), () => IsCancelled);
         }
 
+        internal static bool TempBootAccepted(ActionResult result)
+        {
+            if (result == null || !result.Success || result.ExitCode != 0) return false;
+            string output = result.Stdout + "\n" + result.Stderr;
+            if (Regex.IsMatch(output, @"(?i)\bFAILED\b|\berror:|\btimeout\b")) return false;
+            return Regex.IsMatch(output, @"(?im)^\s*booting\b[^\r\n]*(?:\r?\n\s*)?\bOKAY\b");
+        }
+
+        internal static string TempBootBlockReason(FastbootInfo device)
+        {
+            string value;
+            if (device.RawVars.TryGetValue("serialno", out value) &&
+                !string.Equals(value, device.Serial, StringComparison.OrdinalIgnoreCase))
+                return "Fastboot serial does not match the selected device.";
+            if (device.RawVars.TryGetValue("is-userspace", out value) &&
+                !Regex.IsMatch(value, @"^(no|false|0)$", RegexOptions.IgnoreCase))
+                return "Bootloader Fastboot required. Cannot use fastbootd or an ambiguous mode.";
+            if (!Regex.IsMatch(device.BootloaderUnlocked ?? "", @"^(yes|true|1)$", RegexOptions.IgnoreCase))
+                return "Fastboot did not confirm an unlocked bootloader.";
+            return null;
+        }
+
         public ActionResult ExecuteSafeAction(SafeActionRequest req)
         {
             var preview = SafetyGuard.EvaluateActionSafety(req);
@@ -833,22 +888,19 @@ namespace OpenDFT
                 FastbootInfo device;
                 try { device = ReadFastbootInfo(req.Serial); }
                 catch (Exception ex) { return new ActionResult { Success = false, ExitCode = -1, Error = ex.Message }; }
-                if (!string.Equals(device.BootloaderUnlocked, "yes", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(device.BootloaderUnlocked, "true", StringComparison.OrdinalIgnoreCase) &&
-                    device.BootloaderUnlocked != "1")
-                {
-                    return new ActionResult
-                    {
-                        Success = false,
-                        ExitCode = -1,
-                        Error = "Temp boot blocked: Fastboot did not confirm an unlocked bootloader."
-                    };
-                }
+                string reason = TempBootBlockReason(device);
+                if (reason != null) return new ActionResult { Success = false, ExitCode = -1, Error = "Temp boot blocked: " + reason };
             }
 
             string exe = req.Mode == ActionTargetMode.Fastboot ? _fastbootPath : _adbPath;
             int timeout = req.ActionId == "adb_sideload_zip" ? 300000 : 60000;
-            return RunProcess(exe, preview.Args, timeout);
+            var result = RunProcess(exe, preview.Args, timeout);
+            if (req.ActionId == "fastboot_boot_image" && result.Success && !TempBootAccepted(result))
+            {
+                result.Success = false;
+                result.Error = "Fastboot did not confirm boot. Check the device before retrying.";
+            }
+            return result;
         }
 
         public ActionResult CaptureScreenshot(string serial, string localSavePath)

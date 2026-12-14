@@ -163,6 +163,36 @@ namespace OpenDFT
         public string Imei2ReadOnly { get; set; }
     }
 
+    internal sealed class RootObservation
+    {
+        internal string Serial;
+        internal string Product;
+        internal Guid BootId;
+        internal string Access;
+
+        internal bool CanCompare
+        {
+            get { return BootId != Guid.Empty && !string.IsNullOrEmpty(Product) &&
+                !string.Equals(Product, "unknown", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(Serial) && Serial.IndexOf(':') < 0 &&
+                !Serial.EndsWith("._adb-tls-connect._tcp", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(Serial, "unknown", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        internal string Compare(RootObservation previous)
+        {
+            if (previous == null || !previous.CanCompare || !CanCompare)
+                throw new InvalidOperationException("No comparable boot IDs. Run Check Root on the connected device first.");
+            if (Serial != previous.Serial || Product != previous.Product)
+                throw new InvalidOperationException("Selected device differs from the previous root check.");
+            if (BootId == previous.BootId)
+                throw new InvalidOperationException("Same boot session. Reboot the phone normally before checking again.");
+            if (previous.Access == "Granted" && Access == "Granted")
+                return "Root access confirmed in both boot sessions.";
+            return "Previous boot: " + previous.Access + " | Current boot: " + Access;
+        }
+    }
+
     public sealed class FastbootInfo
     {
         public string Serial { get; set; }
