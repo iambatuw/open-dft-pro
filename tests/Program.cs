@@ -65,8 +65,9 @@ namespace OpenDFT.Tests
             });
             Assert(!eraseCache.Blocked && eraseCache.DisplayCommand == "fastboot -s A51FB9C9 erase cache", "Allows erase on cache");
 
-            string tmpImg = Path.GetTempFileName() + ".img";
-            string tmpZip = Path.GetTempFileName() + ".zip";
+            string tempBase = Path.Combine(Path.GetTempPath(), "OpenDFT-" + Guid.NewGuid().ToString("N"));
+            string tmpImg = tempBase + ".img";
+            string tmpZip = tempBase + ".zip";
             File.WriteAllText(tmpImg, "dummy");
             File.WriteAllText(tmpZip, "dummy");
             try
@@ -97,6 +98,20 @@ namespace OpenDFT.Tests
                     Partition = "efs_a"
                 });
                 Assert(eraseEfsSlotA.Blocked, "Blocks erase on A/B suffixed critical partition efs_a");
+
+                foreach (string action in new[] { "fastboot_erase_partition", "fastboot_flash_partition" })
+                {
+                    foreach (string partition in new[] { "EFS", "efs_b", "modemst1", "modemst2", "fsg", "fsc", "nvram", "nvdata" })
+                    {
+                        var preview = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                        {
+                            ActionId = action, Mode = ActionTargetMode.Fastboot, Serial = "TEST",
+                            Partition = partition, LocalFilePath = tmpImg
+                        });
+                        Assert(preview.Blocked && preview.Risk == ActionRiskLevel.Blocked,
+                            "Protects " + partition + " from " + action);
+                    }
+                }
 
                 var flashBootSlotB = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                 {

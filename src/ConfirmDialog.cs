@@ -7,10 +7,16 @@ namespace OpenDFT
 {
     public static class ConfirmDialog
     {
-        public static Style CreateButtonStyle(string normalBg, string hoverBg, string pressBg, string borderHex, string fgHex, int corner = 2)
+        public static Style CreateButtonStyle(string normalBg, string hoverBg, string pressBg, string borderHex, string fgHex, int corner = 2, string top = null)
         {
             var style = new Style(typeof(Button));
-            style.Setters.Add(new Setter(Control.BackgroundProperty, Brush(normalBg)));
+            Brush background = Brush(normalBg);
+            if (top != null)
+            {
+                background = new LinearGradientBrush(Hex(top), Hex(normalBg), 90);
+                background.Freeze();
+            }
+            style.Setters.Add(new Setter(Control.BackgroundProperty, background));
             style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(fgHex)));
             style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(borderHex)));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
