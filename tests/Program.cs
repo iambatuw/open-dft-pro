@@ -472,6 +472,27 @@ namespace OpenDFT.Tests
 
         private static void TestBootReports()
         {
+            var conflicts = OutputParsers.ParseGetprop("[ro.boot.flash.locked]: [1]\n[ro.boot.flash.locked]: [0]\n" +
+                "[ro.boot.vbmeta.device_state]: [unlocked]\n[ro.boot.flash.locked]: [0]\n" +
+                "[ro.boot.slot_suffix]: [_a]\n[ro.boot.slot]: [b]\n[ro.oem_unlock_supported]: [0]\n[ro.oem_unlock_supported]: [1]");
+            Assert(DeviceService.BootLockState(conflicts).StartsWith("Unknown") &&
+                DeviceService.BootStatusReport(conflicts).Contains("Blocked (lock state unconfirmed)"),
+                "Conflicting duplicate lock values cannot become an unlocked report");
+            Assert(DeviceService.ActiveBootSlot(conflicts) == "Unknown", "Inconsistent slot and suffix cannot select a slot");
+            Assert(DeviceService.BootStatusReport(conflicts).Contains("OEM unlock support: Unknown"),
+                "Ambiguous OEM support is not authorization");
+            var duplicates = OutputParsers.ParseGetprop("[ro.boot.flash.locked]: [1]\n[ro.boot.flash.locked]: [1]\n" +
+                "[ro.boot.slot_suffix]: [_a]\n[ro.boot.slot]: [a]\n[ro.oem_unlock_supported]: [1]");
+            Assert(DeviceService.ActiveBootSlot(duplicates) == "a" &&
+                DeviceService.BootStatusReport(duplicates).Contains("Blocked (locked bootloader)"),
+                "A locked phone with OEM support remains blocked for temporary boot");
+            Func<string,string> status = text => DeviceService.TempBootStatus(OutputParsers.ParseFastbootGetvarAll("demo",text));
+            Assert(status("unlocked: yes\nis-userspace: yes").StartsWith("Blocked") &&
+                status("unlocked: no").StartsWith("Blocked") && status("secure: yes").StartsWith("Blocked"),
+                "Read-only Fastboot checks explain blocked outcomes");
+            Assert(status("unlocked: yes").Contains("mode and image support unverified") &&
+                status("unlocked: yes\nis-userspace: no").Contains("compatibility unverified"),
+                "An unlocked report alone never confirms boot image support");
             var props = OutputParsers.ParseGetprop("[ro.product.manufacturer]: [Xiaomi]\n[ro.boot.flash.locked]: [1]\n" +
                 "[ro.oem_unlock_supported]: [1]\n[ro.boot.slot_suffix]: [_b]\n[ro.board.platform]: [test_soc]");
             string report = DeviceService.BootStatusReport(props);

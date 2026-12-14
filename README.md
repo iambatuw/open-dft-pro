@@ -45,6 +45,7 @@
 - **Root / Boot → Check Root** — Seçili telefondaki mevcut root iznini kontrol eder. İzin sorusu çıkabilir. `Granted` erişimi, `Denied` açık ret yanıtını, `Unknown` ise belirsiz sonucu gösterir.
 - **Verify After Reboot** — İlk kontrolden sonra OpenDFT açıkken aynı telefonu normal biçimde yeniden başlatıp tekrar seçin. Bu düğme cihazı yeniden başlatmaz. Seri numarası, ürün ve açılış kimliğiyle karşılaştırma yapar. İki farklı açılışta izin görülmesi gelecekteki tüm açılışlarda kalıcı root garantisi vermez. İlk kontrol yalnızca uygulama belleğinde tutulur.
 - **Check Boot Layout** — Çekirdeği, slotu ve görülebilen boot bölümlerini okur. Bu işlem root izni istemez.
+- **Root / Boot → Check Fastboot** — Seçili Fastboot cihazının bildirdiği kilit durumunu ve olası engelleri imaj yüklemeden gösterir. Kilidin açık olması, modelin geçici başlatmayı desteklediği anlamına gelmez. ADB üzerinden alınan OEM destek bilgisi de hesap yetkisini doğrulamaz.
 - **Root / Boot → Temp Boot (RAM)** — Açık bootloader ve uyumlu, çekirdek içeren bir Android boot imajı gerekir. fastbootd, çelişkili kilit bilgisi ve eşleşmeyen seri numarası işlemi engeller. Dosyanın aktarıldığı mesajı tek başına yeterli değildir. Fastboot başlatmayı kabul etse bile Android'in açıldığı ve root izni alındığı ayrıca doğrulanmalıdır. OpenDFT imajın model uyumunu doğrulamaz, kalıcı root kurmaz ve kilit açmaz.
 
 ---

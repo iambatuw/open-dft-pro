@@ -177,9 +177,12 @@ try {
         Test-OfflineButton $groups[0].Content.Children[1] 'Verify After Reboot' 'authorized ADB'
         Test-OfflineButton $groups[1].Content.Children[0] 'OEM Unlock Check' 'authorized ADB'
         Test-OfflineButton $groups[1].Content.Children[1] 'Developer Options' 'authorized ADB'
-        $temp = $groups[2].Content.Children[1].Children
-        Test-OfflineButton $temp[0] 'Check Layout [ADB]' 'authorized ADB'
-        if ($temp[1].IsEnabled) { throw 'Temp Boot enabled without an image' }
+        Test-OfflineButton $groups[1].Content.Children[2] 'Check Layout [ADB]' 'authorized ADB'
+        Test-OfflineButton $groups[1].Content.Children[3] 'Check Fastboot' 'Fastboot device'
+        $temp = $groups[2].Content.Children[1]
+        if ($temp.IsEnabled -or [Windows.Automation.AutomationProperties]::GetName($temp) -ne 'Temp Boot (RAM)') {
+            throw 'Temp Boot missing or enabled without an image'
+        }
     }
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Qualcomm)
     $type.GetField('_activeSubTab',$flags).SetValue($window,'Diag & QCN')

@@ -1461,6 +1461,9 @@ namespace OpenDFT
             var loaderGrid = CreateTwoColumnBlueGrid();
             AddGridBtn(loaderGrid, 0, 0, "OEM Unlock Check", async () => await ReadBootloaderAndAvbAsync(), "\uE72E");
             AddGridBtn(loaderGrid, 0, 1, "Developer Options", async () => await OpenDeveloperOptionsAsync(), "\uE713");
+            AddGridBtn(loaderGrid, 1, 0, "Check Layout [ADB]", async () => await ReadBootLayoutAsync(), "\uE946");
+            AddGridBtn(loaderGrid, 1, 1, "Check Fastboot", async () => await ReadFullFastbootAsync(), "\uE946")
+                .ToolTip = "Read the selected Fastboot target without booting an image.";
             loader.Content = loaderGrid;
             stack.Children.Add(loader);
 
@@ -1477,9 +1480,8 @@ namespace OpenDFT
             picker.Children.Add(browse);
             picker.Children.Add(path);
             panel.Children.Add(picker);
-            var buttons = CreateTwoColumnBlueGrid();
-            AddGridBtn(buttons, 0, 0, "Check Layout [ADB]", async () => await ReadBootLayoutAsync(), "\uE946");
-            var start = AddGridBtn(buttons, 0, 1, "Temp Boot (RAM)", async () => await ConfirmTempBootAsync(path.Text), "\uE768");
+            var start = CreateDftBlueButton("Temp Boot (RAM)", 26, "\uE768");
+            start.Click += async (s, e) => await ConfirmTempBootAsync(path.Text);
             start.IsEnabled = false;
             browse.Click += (s, e) =>
             {
@@ -1498,7 +1500,7 @@ namespace OpenDFT
                 catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             };
             _clearTargetInputs = () => { path.Clear(); start.IsEnabled = false; };
-            panel.Children.Add(buttons);
+            panel.Children.Add(start);
             panel.Children.Add(new TextBlock { Text = "Requires an unlocked bootloader and a compatible boot image. Root access is checked separately.",
                 TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = B("#505960"), Margin = new Thickness(0, 2, 0, 0) });
             temp.Content = panel;
@@ -2351,6 +2353,8 @@ namespace OpenDFT
             {
                 var info = await Task.Run(() => _service.ReadFastbootInfo(serial));
                 sw.Stop();
+                if (_service.IsCancelled) return;
+                if (serial != SelectedFastbootSerial()) throw new IOException("Fastboot selection changed. Read again.");
                 AppendLogField("Product", info.Product ?? "-");
                 AppendLogField("Variant", info.Variant ?? "-");
                 AppendLogField("Unlocked", info.BootloaderUnlocked ?? "-");
@@ -2360,6 +2364,7 @@ namespace OpenDFT
                 string userspace;
                 if (info.RawVars.TryGetValue("is-userspace", out userspace))
                     AppendLogField("Mode", userspace == "yes" ? "Fastbootd" : userspace == "no" ? "Bootloader" : userspace);
+                AppendLogField("Temp boot", DeviceService.TempBootStatus(info));
                 var shown = new HashSet<string>(new[] { "product", "variant", "unlocked", "secure", "current-slot", "slot-count", "anti", "is-userspace" }, StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in info.RawVars.Where(p => !shown.Contains(p.Key) && !p.Key.Contains(":")).Take(25))
                     AppendLogField(kv.Key, kv.Value);

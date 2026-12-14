@@ -602,8 +602,16 @@ namespace OpenDFT
 
         internal static string ActiveBootSlot(Dictionary<string, string> props)
         {
-            string slot = FirstProp(props, new[] { "ro.boot.slot_suffix", "ro.boot.slot" }, "").TrimStart('_').ToLowerInvariant();
-            return slot == "a" || slot == "b" ? slot : "Unknown";
+            string slot = null;
+            foreach (string key in new[] { "ro.boot.slot_suffix", "ro.boot.slot" })
+            {
+                string value;
+                if (!props.TryGetValue(key, out value) || string.IsNullOrWhiteSpace(value)) continue;
+                value = value.Trim().TrimStart('_').ToLowerInvariant();
+                if ((value != "a" && value != "b") || (slot != null && slot != value)) return "Unknown";
+                slot = value;
+            }
+            return slot ?? "Unknown";
         }
 
         internal static string BootLockState(Dictionary<string, string> props)
@@ -614,6 +622,7 @@ namespace OpenDFT
                 string value;
                 if (!props.TryGetValue(key, out value) || string.IsNullOrWhiteSpace(value)) continue;
                 value = value.Trim().ToLowerInvariant();
+                if (value == "conflict") return "Unknown (conflicting properties)";
                 if (value == "locked" || value == "1") states.Add("locked");
                 if (value == "unlocked" || value == "0") states.Add("unlocked");
             }
@@ -626,15 +635,20 @@ namespace OpenDFT
             string oem = FirstProp(props, new[] { "ro.oem_unlock_supported" }, "");
             string brand = FirstProp(props, new[] { "ro.product.manufacturer", "ro.product.brand" }, "Unknown");
             string model = FirstProp(props, new[] { "ro.product.model", "ro.product.device" }, "Unknown");
+            string state = BootLockState(props);
             var report = new StringBuilder();
             report.AppendLine("Device: " + brand + " " + model);
+            report.AppendLine("Product: " + FirstProp(props, new[] { "ro.product.device", "ro.product.vendor.device" }, "Unknown"));
+            report.AppendLine("Software: " + FirstProp(props, new[] { "ro.build.version.incremental", "ro.build.display.id" }, "Unknown"));
             report.AppendLine("Platform: " + FirstProp(props, new[] { "ro.soc.model", "ro.board.platform", "ro.hardware" }, "Unknown"));
-            report.AppendLine("Bootloader: " + BootLockState(props));
+            report.AppendLine("Bootloader: " + state);
             report.AppendLine("OEM unlock support: " + (oem == "1" ? "Reported by firmware" : oem == "0" ? "Not supported by firmware" : "Unknown"));
+            report.AppendLine("Temp boot: " + (state == "unlocked" ? "Requires a separate Fastboot check" :
+                state == "locked" ? "Blocked (locked bootloader)" : "Blocked (lock state unconfirmed)"));
             report.AppendLine("Verified Boot: " + FirstProp(props, new[] { "ro.boot.verifiedbootstate" }, "Unknown"));
             report.AppendLine("VBMeta: " + FirstProp(props, new[] { "ro.boot.vbmeta.device_state" }, "Unknown"));
             report.AppendLine("Active slot: " + ActiveBootSlot(props));
-            if (oem == "1" && BootLockState(props) == "locked")
+            if (oem == "1" && state == "locked")
                 report.AppendLine("OEM permission: " + (Regex.IsMatch(brand, @"^(xiaomi|redmi|poco)$", RegexOptions.IgnoreCase)
                     ? "Check Mi Unlock status in Developer options." : "Check Developer options and manufacturer policy."));
             return report.ToString().TrimEnd();
@@ -677,8 +691,6 @@ namespace OpenDFT
             sb.AppendLine("Visible boot partitions: " + VisibleBootImages(images, ActiveBootSlot(props)));
             sb.AppendLine("First API: " + FirstProp(props, new[] { "ro.product.first_api_level" }, "Unknown"));
             sb.AppendLine("GKI: Compatibility unverified");
-            sb.AppendLine("Temp boot: " + (BootLockState(props) == "unlocked"
-                ? "Image and bootloader support unverified" : "Blocked until an unlocked bootloader is confirmed"));
             ThrowIfCancelled();
             return sb.ToString().TrimEnd();
         }
@@ -868,6 +880,15 @@ namespace OpenDFT
             if (!Regex.IsMatch(device.BootloaderUnlocked ?? "", @"^(yes|true|1)$", RegexOptions.IgnoreCase))
                 return "Fastboot did not confirm an unlocked bootloader.";
             return null;
+        }
+
+        internal static string TempBootStatus(FastbootInfo device)
+        {
+            string reason = TempBootBlockReason(device);
+            if (reason != null) return "Blocked. " + reason;
+            if (!device.RawVars.ContainsKey("is-userspace"))
+                return "Unlocked. Fastboot mode and image support unverified.";
+            return "Unlocked. Device and image compatibility unverified.";
         }
 
         public ActionResult ExecuteSafeAction(SafeActionRequest req)

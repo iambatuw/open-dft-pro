@@ -89,7 +89,16 @@ namespace OpenDFT
             foreach (var raw in lines)
             {
                 var m = regex.Match(raw.Trim());
-                if (m.Success) map[m.Groups[1].Value] = m.Groups[2].Value;
+                if (!m.Success) continue;
+                string key = m.Groups[1].Value;
+                string value = m.Groups[2].Value;
+                string previous;
+                if ((key.StartsWith("ro.boot.", StringComparison.OrdinalIgnoreCase) ||
+                     key.Equals("ro.secureboot.lockstate", StringComparison.OrdinalIgnoreCase) ||
+                     key.Equals("ro.oem_unlock_supported", StringComparison.OrdinalIgnoreCase)) &&
+                     map.TryGetValue(key, out previous) && !string.Equals(previous, value, StringComparison.OrdinalIgnoreCase))
+                    value = "conflict";
+                map[key] = value;
             }
             return map;
         }
