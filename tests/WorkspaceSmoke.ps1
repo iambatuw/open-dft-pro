@@ -181,6 +181,20 @@ try {
     $log.Blocks.Clear()
     $cit.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
     if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('authorized ADB device')) { throw 'Hardware test needs authorized ADB' }
+    foreach ($brand in 'Xiaomi','MediaTek') {
+        $sub = if ($brand -eq 'Xiaomi') { 'MediaTek' } else { 'Services' }
+        $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]$brand)
+        $type.GetField('_activeSubTab',$flags).SetValue($window,$sub)
+        $type.GetField('_mtkNestedTab',$flags).SetValue($window,'Services')
+        $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+        $groups = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content.Children
+        $ops = $type.GetField('_radioOps',$flags).GetValue($window)
+        if ($ops['nvram_restore'].Content -ne 'Restore NVRAM (TWRP)' -or $ops['nvram_restore'].IsChecked) {
+            throw "Missing or preselected NVRAM restore in $brand"
+        }
+        $ops['nvram_restore'].IsChecked = $true
+        Test-OfflineButton $groups[$groups.Count-2].Content.Children[1] 'Start' 'TWRP recovery'
+    }
     foreach ($brand in 'Xiaomi','GooglePixel') {
         $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]$brand)
         $type.GetField('_activeSubTab',$flags).SetValue($window,'Root / Boot')

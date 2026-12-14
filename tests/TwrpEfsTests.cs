@@ -85,6 +85,10 @@ namespace OpenDFT.Tests
             {
                 string uid = "2000", hardware = "TEST-HW1";
                 byte[] device = Archive(1);
+                byte[] nvDevice = Archive(7, 4096, true);
+                string nvLayout = nvTable;
+                int nvRestores = 0;
+                bool failNvBackup = false;
                 int restores = 0;
                 bool ignore = false, stop = false, swapDuringBackup = false;
                 var recovery = new TwrpEfs("TEST", (args, timeout) =>
@@ -97,7 +101,7 @@ namespace OpenDFT.Tests
                         else if (args[3].Contains("ro.twrp.version")) ok.Stdout = "3.7.0";
                         else if (args[3].Contains("ro.boot.serialno")) ok.Stdout = hardware;
                         else if (args[3].Contains("ro.product.device")) ok.Stdout = "test";
-                        else if (args[3].Contains("fstab")) ok.Stdout = Fstab + "\n" + nvTable;
+                        else if (args[3].Contains("fstab")) ok.Stdout = Fstab + "\n" + nvLayout;
                         else throw new Exception("Unknown probe");
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "efs1")
@@ -106,11 +110,23 @@ namespace OpenDFT.Tests
                         if (swapDuringBackup) hardware = "TEST-HW2";
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "nvram")
-                        File.WriteAllBytes(args[4], Archive(7, 4096, true));
+                    {
+                        if (failNvBackup) throw new IOException("Simulated backup failure");
+                        File.WriteAllBytes(args[4], nvDevice);
+                    }
                     else if (args[2] == "restore")
                     {
-                        restores++;
-                        if (!ignore) device = File.ReadAllBytes(args[3]);
+                        var incoming = File.ReadAllBytes(args[3]);
+                        if (Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
+                        {
+                            nvRestores++;
+                            if (!ignore) nvDevice = incoming;
+                        }
+                        else
+                        {
+                            restores++;
+                            if (!ignore) device = incoming;
+                        }
                     }
                     else throw new Exception("Unexpected ADB operation");
                     return ok;
@@ -126,10 +142,61 @@ namespace OpenDFT.Tests
                     "NVRAM image and offline receipt verified");
                 check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false)) &&
                     Reject(() => recovery.Restore(profile, nvPath, folder, s => {})) &&
-                    Reject(() => recovery.Restore(nv, nvPath, folder, s => {})) && restores == 0,
+                    restores == 0 && nvRestores == 0,
                     "NVRAM cannot be used by EFS verify or restore");
+                Func<string, string> nvFolder = name => Directory.CreateDirectory(Path.Combine(folder, "nv-" + name)).FullName;
+                check(!recovery.Restore(nv, nvPath, nvFolder("same"), s => {}) && nvRestores == 0,
+                    "NVRAM identical image skips write");
+                hardware = "TEST-HW2";
+                check(Reject(() => recovery.Restore(recovery.Probe(true), nvPath, nvFolder("other"), s => {})) && nvRestores == 0,
+                    "NVRAM rejects another phone of the same model");
+                hardware = "TEST-HW1";
+                nvLayout += ";display=Changed";
+                check(Reject(() => recovery.Restore(recovery.Probe(true), nvPath, nvFolder("layout"), s => {})) && nvRestores == 0,
+                    "NVRAM rejects changed recovery layout");
+                nvLayout = nvTable;
+                nvDevice = Archive(8, 8192, true);
+                check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("size"), s => {})) && nvRestores == 0,
+                    "NVRAM rejects a different partition size");
+                nvDevice = Archive(8, 4096, true);
+                failNvBackup = true;
+                check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("failed-before"), s => {})) && nvRestores == 0,
+                    "NVRAM requires a successful pre-restore backup");
+                failNvBackup = false;
+                check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("swap"), s =>
+                    { if (s.StartsWith("Restoring")) hardware = "TEST-HW2"; })) && nvRestores == 0,
+                    "NVRAM detects phone swap immediately before write");
+                hardware = "TEST-HW1";
+                bool cancelledWrite = false;
+                try { recovery.Restore(nv, nvPath, nvFolder("cancel"), s => {}, () => stop = true); }
+                catch (OperationCanceledException) { cancelledWrite = true; }
+                stop = false;
+                check(cancelledWrite && nvRestores == 0, "NVRAM cancellation before write is honored");
+                string saved = nvFolder("restored");
+                var oldNv = nvDevice;
+                check(recovery.Restore(nv, nvPath, saved, s => {}) && nvRestores == 1 &&
+                    File.ReadAllBytes(Path.Combine(saved, "before.ab")).SequenceEqual(oldNv) &&
+                    File.ReadAllBytes(Path.Combine(saved, "after.ab")).SequenceEqual(File.ReadAllBytes(nvPath)) &&
+                    TwrpEfs.VerifyBackup(Path.Combine(saved, "before.ab"), () => false, true) == oldNv.Length &&
+                    TwrpEfs.VerifyBackup(Path.Combine(saved, "after.ab"), () => false, true) == nvDevice.Length,
+                    "NVRAM same-device restore preserves original and verifies read-back");
+                nvDevice = oldNv;
+                ignore = true;
+                string missed = nvFolder("missed");
+                check(Reject(() => recovery.Restore(nv, nvPath, missed, s => {})) && nvRestores == 2 &&
+                    File.Exists(Path.Combine(missed, "before.ab.binding")), "NVRAM read-back mismatch fails without retry");
+                ignore = false;
+                string unbound = Path.Combine(nvFolder("unbound"), "nvram.ab");
+                File.Copy(nvPath, unbound);
+                check(Reject(() => recovery.Restore(nv, unbound, nvFolder("no-receipt"), s => {})) && nvRestores == 2,
+                    "NVRAM rejects missing receipt");
                 using (var file = File.OpenWrite(nvPath)) { file.Position = 1024; file.WriteByte(1); }
                 check(Reject(() => TwrpEfs.VerifyBackup(nvPath, () => false, true)), "NVRAM receipt detects changed bytes");
+                check(Reject(() => recovery.Restore(nv, nvPath, nvFolder("corrupt"), s => {})) && nvRestores == 2,
+                    "NVRAM blocks a modified archive before writing");
+                nvDevice = Archive(9, 4096, true);
+                check(recovery.Restore(nv, Path.Combine(saved, "before.ab"), nvFolder("rollback"), s => {}) &&
+                    nvRestores == 3 && nvDevice.SequenceEqual(oldNv), "NVRAM recovery copy can be restored on the same phone");
                 check(TwrpEfs.Inspect(new MemoryStream(Archive(5, 1048576)), profile).Contains("efs2=1048576/"),
                     "Multiple TWRP data blocks per image with final padding");
                 string path = Path.Combine(folder, "backup.ab");
@@ -143,6 +210,8 @@ namespace OpenDFT.Tests
                 swapDuringBackup = false;
                 hardware = "TEST-HW1";
                 recovery.Backup(profile, path);
+                check(Reject(() => recovery.Restore(nv, path, nvFolder("wrong-kind"), s => {})) && restores == 0,
+                    "NVRAM rejects an EFS archive");
                 check(File.Exists(path + ".binding") && File.ReadAllBytes(path).SequenceEqual(device), "Verified recovery backup and device binding");
                 check(TwrpEfs.VerifyBackup(path, () => false) == device.Length, "Offline verification matches the EFS archive to its receipt");
                 int calls = 0;

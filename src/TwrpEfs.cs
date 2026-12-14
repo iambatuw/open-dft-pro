@@ -287,27 +287,37 @@ namespace OpenDFT
             }
         }
 
-        internal bool Restore(Profile profile, string source, string folder, Action<string> status)
+        internal bool Restore(Profile profile, string source, string folder, Action<string> status, Action beginWrite = null)
         {
-            if (profile.IsNvram) throw new InvalidDataException("NVRAM cannot be restored as EFS.");
+            string kind = profile.IsNvram ? "NVRAM" : "EFS";
             using (var file = File.OpenRead(source))
             {
-                CheckReceipt(file, source, profile, cancelled);
+                CheckReceipt(file, source, profile, cancelled, profile.IsNvram);
                 string expected = Inspect(file, profile);
-                status("Backing up current EFS before restore...");
-                string current = Backup(profile, Path.Combine(folder, "before.ab"));
+                status("Backing up current " + kind + " before restore...");
+                string before = Path.Combine(folder, "before.ab");
+                string after = Path.Combine(folder, "after.ab");
+                string current = Backup(profile, before);
                 if (current == expected) return false;
                 if (!current.Split('\n').Select(x => x.Split('/')[0]).SequenceEqual(expected.Split('\n').Select(x => x.Split('/')[0])))
-                    throw new InvalidDataException("Current EFS image sizes differ from the backup.");
-                if (Probe().Binding != profile.Binding) throw new IOException("Device or EFS layout changed.");
-                status("Restoring EFS through TWRP...");
+                    throw new InvalidDataException("Current " + kind + " image sizes differ from the backup.");
+                if (File.Exists(after) || File.Exists(after + ".partial") || File.Exists(after + ".binding"))
+                    throw new IOException("Read-back destination is already in use.");
+                // Ensure the recovery copy and its Windows-bound receipt can be reopened before writing.
+                using (var rollback = File.OpenRead(before))
+                    CheckReceipt(rollback, before, profile, cancelled, profile.IsNvram);
+                status("Restoring " + kind + " through TWRP. Keep the device connected.");
+                if (Probe(profile.IsNvram).Binding != profile.Binding)
+                    throw new IOException("Device or " + kind + " layout changed.");
+                if (cancelled()) throw new OperationCanceledException();
+                if (beginWrite != null) beginWrite();
                 if (cancelled()) throw new OperationCanceledException();
                 try
                 {
                     Run(300000, "restore", source);
-                    status("Checking EFS against a fresh recovery backup...");
-                    if (Backup(profile, Path.Combine(folder, "after.ab")) != expected)
-                        throw new IOException("EFS read-back mismatch.");
+                    status("Checking " + kind + " against a fresh recovery backup...");
+                    if (Backup(profile, after) != expected)
+                        throw new IOException(kind + " read-back mismatch.");
                     return true;
                 }
                 catch (Exception ex)

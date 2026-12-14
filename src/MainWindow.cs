@@ -22,6 +22,7 @@ namespace OpenDFT
         private bool _isScanning = false;
         private bool _chooseAdb, _choosePort;
         private bool _isBusy = false;
+        private bool _recoveryWriteActive;
         private bool _logHasOperations = false;
 
         // Navigation state
@@ -112,6 +113,12 @@ namespace OpenDFT
             };
 
             BuildLayout();
+            Closing += (s, e) =>
+            {
+                if (!_recoveryWriteActive) return;
+                e.Cancel = true;
+                AppendLogRaw("#964308", "Wait for recovery restore and verification to finish before closing.");
+            };
             Loaded += async (s, e) =>
             {
                 var tools = await Task.Run(() => _service.GetToolsStatus());
@@ -1166,6 +1173,7 @@ namespace OpenDFT
                 Tuple.Create("fb_parts", "Partition Manager (Fastboot)"),
                 Tuple.Create("fb_slots", "Slot Status (Fastboot)"),
                 Tuple.Create("nvram_backup", "Backup NVRAM (TWRP)"),
+                Tuple.Create("nvram_restore", "Restore NVRAM (TWRP)"),
                 Tuple.Create("nvram_verify", "Verify NVRAM Backup"),
                 Tuple.Create("adb_dis_upd", "Disable Update (Xiaomi)"),
                 Tuple.Create("adb_en_upd", "Enable Update (Xiaomi)"),
@@ -1177,6 +1185,7 @@ namespace OpenDFT
                 Tuple.Create("adb_logcat", "Logcat Crash Errors")
             }));
             _radioOps["nvram_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone NVRAM image.";
+            _radioOps["nvram_restore"].ToolTip = "Restore this phone's OpenDFT NVRAM .ab and .binding in TWRP. A recovery copy is saved first.";
             _radioOps["nvram_verify"].ToolTip = "Check the .ab and .binding files on this PC without connecting a phone.";
             Action updateServices = () =>
             {
@@ -2074,6 +2083,7 @@ namespace OpenDFT
                 case "efs_restore": await RecoveryEfsAsync(true); break;
                 case "efs_verify": await VerifyEfsBackupAsync(); break;
                 case "nvram_backup": await RecoveryEfsAsync(false, true); break;
+                case "nvram_restore": await RecoveryEfsAsync(true, true); break;
                 case "nvram_verify": await VerifyEfsBackupAsync(true); break;
                 case "qcn_inspect": await InspectBackupAsync(false); break;
                 case "open_backups": ShowBackups(); break;
@@ -2555,11 +2565,11 @@ namespace OpenDFT
                 return;
             }
             string kind = nvram ? "NVRAM" : "EFS";
-            string title = restore ? "Restore EFS" : "Backup " + kind;
+            string title = (restore ? "Restore " : "Backup ") + kind;
             string source = null;
             if (restore)
             {
-                var dialog = new OpenFileDialog { Title = title, Filter = "OpenDFT TWRP EFS (*.ab)|*.ab" };
+                var dialog = new OpenFileDialog { Title = title, Filter = "OpenDFT TWRP " + kind + " (*.ab)|*.ab" };
                 if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
                 if (dialog.ShowDialog(this) != true) return;
                 source = dialog.FileName;
@@ -2581,7 +2591,7 @@ namespace OpenDFT
                 string members = string.Join(", ", profile.Members);
                 AppendLogField("TWRP " + kind, members);
                 string notice = restore
-                    ? "Restore this phone's EFS from " + Path.GetFileName(source) + "?\nOpenDFT will back up the current images first. An interrupted restore may disable cellular service."
+                    ? "Restore this phone's " + kind + " from " + source + "?\nOpenDFT will save an unencrypted recovery copy first. An interrupted restore may disable cellular service. Keep the phone connected until verification finishes."
                     : "Save an unencrypted " + kind + " backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
                 if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\n" + kind + ": " + members, title,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
@@ -2590,12 +2600,19 @@ namespace OpenDFT
                     return;
                 }
                 if (_service.IsCancelled) throw new OperationCanceledException();
-                folder = CreateBackupFolder("TWRP", restore ? "efs_restore" : kind.ToLowerInvariant());
+                folder = CreateBackupFolder("TWRP", kind.ToLowerInvariant() + (restore ? "_restore" : ""));
                 if (restore)
                 {
-                    bool changed = await Task.Run(() => recovery.Restore(profile, source, folder, message =>
-                        Dispatcher.Invoke(new Action(() => AppendLogRaw(ColBluePrimary, message)))));
-                    AppendLogRaw("#1B8A5A", changed ? "EFS restored and verified by read-back." : "EFS already matches. No writes.");
+                    bool changed = await Task.Run(() => recovery.Restore(profile, source, folder,
+                        message => Dispatcher.Invoke(new Action(() => AppendLogRaw(ColBluePrimary, message))),
+                        () => Dispatcher.Invoke(new Action(() =>
+                        {
+                            if (_service.IsCancelled || !IsLoaded || SelectedAdbSerial() != serial)
+                                throw new OperationCanceledException();
+                            _recoveryWriteActive = true;
+                            _stopBtn.IsEnabled = false;
+                        }))));
+                    AppendLogRaw("#1B8A5A", kind + (changed ? " restored and verified by read-back." : " already matches. No writes."));
                 }
                 else
                 {
@@ -2609,6 +2626,7 @@ namespace OpenDFT
             catch (Exception ex) { AppendLogRaw("#D32F2F", title + " failed. " + ex.Message); }
             finally
             {
+                _recoveryWriteActive = false;
                 _rightWorkspace.IsEnabled = _adbCombo.IsEnabled = _portCombo.IsEnabled = true;
                 _scanAdbBtn.IsEnabled = _scanPortBtn.IsEnabled = true;
                 EndOperation(!success);
