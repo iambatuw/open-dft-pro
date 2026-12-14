@@ -1529,14 +1529,36 @@ namespace OpenDFT
                 try
                 {
                     var records = await Task.Run(() => QcnFile.Load(dialog.FileName));
-                    AppendLogField("File", dialog.FileName);
+                    AppendLogField("Selected file", "QCN / XQCN");
                     AppendLogField("Size", string.Format("{0:N0} bytes", new FileInfo(dialog.FileName).Length));
                     AppendLogField("SHA-256", ComputeFileSha256(dialog.FileName));
                     AppendLogField("NV records", records.Count.ToString());
                     AppendLogField("Contains NV 550", records.Any(r => r.Item == 550) ? "Yes" : "No");
                     foreach (var items in records.GroupBy(r => r.Subscription)) AppendLogField(SubscriptionLabel(items.Key), items.Count().ToString());
                 }
-                catch (Exception ex) { AppendLog("#D32F2F", "QCN inspection failed: " + ex.Message); }
+                catch (Exception ex)
+                {
+                    if (string.Equals(Path.GetExtension(dialog.FileName), ".qcn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            var entries = QcnFile.InspectStructure(dialog.FileName);
+                            AppendLogRaw(ColBluePrimary, "QCN structure read; full restore unsupported for this file.");
+                            AppendLogField("Size", string.Format("{0:N0} bytes", new FileInfo(dialog.FileName).Length));
+                            AppendLogField("SHA-256", ComputeFileSha256(dialog.FileName));
+                            foreach (var suffix in new[] { "NV_ITEM_ARRAY", "NV_ITEM_ARRAY_SIM_1", "NV_ITEM_ARRAY_SIM_2" })
+                            {
+                                var matches = entries.Where(e => e.Path.EndsWith("/NV_NUMBERED_ITEMS/" + suffix, StringComparison.OrdinalIgnoreCase)).ToList();
+                                if (matches.Count == 1 && matches[0].Size >= 0 && matches[0].Size % 136 == 0)
+                                    AppendLogField(suffix, (matches[0].Size / 136) + " records by stream length");
+                            }
+                            AppendLogField("EFS entries", entries.Count(e => e.Path.IndexOf("/EFS_Backup/", StringComparison.OrdinalIgnoreCase) >= 0).ToString());
+                            AppendLogRaw("#D32F2F", "WRITE QCN is blocked because this backup contains unsupported content. " + ex.Message);
+                        }
+                        catch (Exception structuralError) { AppendLog("#D32F2F", "QCN inspection failed: " + structuralError.Message); }
+                    }
+                    else AppendLog("#D32F2F", "QCN inspection failed: " + ex.Message);
+                }
             });
             panel.Children.Add(buttons); group.Content = panel; return group;
         }

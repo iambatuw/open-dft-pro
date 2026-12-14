@@ -15,6 +15,13 @@ namespace OpenDFT.Tests
                 foreach (string ext in new string[] { ".qcn", ".xqcn" }) {
                     string path=Path.Combine(dir,"backup"+ext); QcnFile.Save(path,records); var loaded=QcnFile.Load(path);
                     assert(loaded.Count==2 && loaded[0].Item==42 && loaded[0].Subscription == -1 && loaded[1].Item==65535 && loaded[1].Subscription==1 && loaded[1].Data[127]==127, ext + " NV round trip");
+                    if (ext == ".qcn")
+                    {
+                        var structure = QcnFile.InspectStructure(path);
+                        assert(structure.Exists(e => e.Path.EndsWith("NV_ITEM_ARRAY") && e.Size == 136) &&
+                               structure.Exists(e => e.Path.EndsWith("NV_ITEM_ARRAY_SIM_2") && e.Size == 136),
+                            "Binary QCN structure can be inspected without reading payloads");
+                    }
                     bool rejected=false; try { QcnFile.Save(path,records); } catch (IOException) { rejected=true; } assert(rejected, ext + " refuses overwrite");
                 }
                 string bad=Path.Combine(dir,"bad.xqcn");

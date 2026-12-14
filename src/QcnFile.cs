@@ -11,6 +11,42 @@ namespace OpenDFT
     public sealed class NvRecord { public ushort Item; public int Subscription; public byte[] Data; }
     public static class QcnFile
     {
+        public sealed class StructureEntry { public string Path; public long Size; }
+        public static List<StructureEntry> InspectStructure(string path)
+        {
+            if (!string.Equals(Path.GetExtension(path), ".qcn", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Expected a binary .qcn file.");
+            var entries = new List<StructureEntry>();
+            IStorage root = null;
+            try { StgOpenStorage(path, null, ModeRead, IntPtr.Zero, 0, out root); WalkStructure(root, "", 0, entries); }
+            finally { Release(root); }
+            return entries;
+        }
+        static void WalkStructure(IStorage storage, string prefix, int depth, List<StructureEntry> output)
+        {
+            if (depth > 12) throw new InvalidDataException("QCN nesting too deep.");
+            IEnumSTATSTG e = null;
+            try
+            {
+                storage.EnumElements(0, IntPtr.Zero, 0, out e);
+                var stats = new System.Runtime.InteropServices.ComTypes.STATSTG[1];
+                while (e.Next(1, stats, IntPtr.Zero) == 0)
+                {
+                    if (output.Count >= 20000) throw new InvalidDataException("Too many QCN entries.");
+                    var st = stats[0];
+                    string itemPath = prefix.Length == 0 ? st.pwcsName : prefix + "/" + st.pwcsName;
+                    output.Add(new StructureEntry { Path = itemPath, Size = st.type == 2 ? st.cbSize : -1 });
+                    if (st.type == 1)
+                    {
+                        IStorage child = null;
+                        try { storage.OpenStorage(st.pwcsName, null, ModeRead, IntPtr.Zero, 0, out child); WalkStructure(child, itemPath, depth + 1, output); }
+                        finally { Release(child); }
+                    }
+                    else if (st.type != 2) throw new InvalidDataException("Unsupported QCN entry type.");
+                }
+            }
+            finally { Release(e); }
+        }
         const int MaxBytes = 32 * 1024 * 1024;
         const int ModeRead = 0x10, ModeWrite = 0x12;
         static readonly string[] Names = { "NV_ITEM_ARRAY", "NV_ITEM_ARRAY_SIM_1", "NV_ITEM_ARRAY_SIM_2" };

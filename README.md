@@ -19,6 +19,7 @@
   - Qualcomm DIAG COM portunda sürüm sorgusu yerel C# HDLC/CRC-16 koduyla yapılır; ADB radyo özeti ayrıca gösterilir.
 - **Xiaomi Fastboot**: `Services` (`Read Information`, `Set Active Slot A/B`, `Reboot Device/Bootloader/Fastbootd/Recovery`, `Safe Erase Cache/Userdata`, `Scan USB Ports`) ve `Fastboot Flash` görünümünde firmware klasöründeki (ve `images/` alt klasöründeki) `.img/.bin/.elf` dosyaları listelenir. Tek `.img` dosyası, mevcut bölüm güvenliği ve kullanıcı onayından sonra flash edilebilir.
 - **QCN / XQCN yedekleme ve geri yükleme (`QCN Tool`)**: Qualcomm DIAG portu üzerinden numaralı NV kayıtları (`0..maxId`) taranarak `.qcn` / `.xqcn` formatında `Documents\OpenDFT\Backups` altına otomatik kaydedilir ve yedek klasörü açılır. Geri yüklemede (`WRITE QCN`) yazmadan önce geri alma (rollback) yedeği ve günlük dosyası oluşturulur; `Skip IMEI Restore (NV 550)` varsayılan olarak etkindir. QCN içi IMEI düzenleme ve EFS dosya bölümü yazma uygulanmaz.
+- **Gerçek QCN yapı denetimi**: `Inspect QCN / XQCN`, EFS içeren bileşik dosyalarda NV dizi uzunluklarını ve EFS kayıt sayısını içerikleri açmadan gösterir. Böyle bir dosya `WRITE QCN` için reddedilir; EFS geri yükleme desteği bulunmaz.
 - **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
 - **Xiaomi DIAG** — `Enable Diag(No Root)` yerel MiDiag APK seçimini ve ADB kurulumunu başlatır. Yayıncı kimliğini doğrulamaz. Kullanıcı uygulamayı telefonda açarken OpenDFT 30 saniye port tarar ve bulduğu Diagnostics portunu seçer. Sağ tık menüsündeki `Auto` sürüme göre arama ekranını açar.
 - **Xiaomi güncelleyici kontrolü**: `Disable Update(adb)` önce `com.android.updater` paketini kullanıcı 0 için devre dışı bırakmayı dener; sistem engellerse (`SecurityException`) kullanıcı 0 için kaldırır (`pm uninstall -k --user 0`) ve sonucu doğrular. `Enable Update(adb)` aynı paketi yeniden kurar/etkinleştirir.
@@ -42,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` (84 birim testi)
+- `tests\OpenDFT.Tests.exe` (85 birim testi)
 
 ## Güvenlik araştırması referansları
 
