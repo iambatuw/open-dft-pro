@@ -29,6 +29,12 @@ namespace OpenDFT
         }
         public void Dispose() { port.Dispose(); }
 
+        internal static string ArrayLabel(int subscription)
+        {
+            if (subscription < -1 || subscription > 1) throw new ArgumentException("Unsupported NV array.");
+            return subscription == -1 ? "Default" : "NV " + (subscription + 1);
+        }
+
         public static byte[] Request(ushort item, int subscription, bool write, byte[] data)
         {
             if (subscription < -1 || subscription > 1) throw new ArgumentException("Unsupported subscription.");
@@ -94,7 +100,8 @@ namespace OpenDFT
         {
             port.DiscardInBuffer();
             var frame = DiagPortProbe.Encode(request);
-            port.Write(frame, 0, frame.Length);
+            try { port.Write(frame, 0, frame.Length); }
+            catch (TimeoutException ex) { throw new IOException("Timed out sending the DIAG request.", ex); }
             var buffer = new List<byte>();
             var timer = Stopwatch.StartNew();
             while (timer.ElapsedMilliseconds < timeoutMs)

@@ -63,10 +63,42 @@ namespace OpenDFT.Tests
             }
         }
 
+        static void TestRepairBackup(string dir, Action<bool, string> assert)
+        {
+            var port = new ComPortInfo { ComPort = "TEST", PnpDeviceId = "SYNTHETIC" };
+            var data = new Dictionary<int, byte[]> { { 0, new byte[128] }, { 1, Enumerable.Repeat((byte)0xff, 128).ToArray() } };
+            string folder = Directory.CreateDirectory(Path.Combine(dir, "repair")).FullName;
+            string first = Path.Combine(folder, "nv550_subscription0.original.bin");
+            string second = Path.Combine(folder, "nv550_subscription1.original.bin");
+            string manifest = Path.Combine(folder, "manifest.txt");
+            NvBackupService.SaveRepairBackup(folder, port, data);
+            assert(File.ReadAllBytes(first).SequenceEqual(data[0]) && File.ReadAllBytes(second).SequenceEqual(data[1]),
+                "Both raw pre-operation records are preserved on disk");
+            string text = File.ReadAllText(manifest);
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                assert(text.Contains("not QCN") && data.All(pair => text.Contains("Array=" + DiagNvSession.ArrayLabel(pair.Key)) &&
+                    text.Contains(BitConverter.ToString(sha.ComputeHash(pair.Value)).Replace("-", ""))),
+                    "Repair backup describes both arrays and their actual SHA-256 digests");
+            assert(Rejects<IOException>(() => NvBackupService.SaveRepairBackup(folder, port, data)) &&
+                File.ReadAllText(manifest) == text, "An existing repair snapshot cannot be replaced");
+            folder = Directory.CreateDirectory(Path.Combine(dir, "incomplete")).FullName;
+            manifest = Path.Combine(folder, "manifest.txt");
+            second = Path.Combine(folder, Path.GetFileName(second));
+            File.WriteAllText(second, "existing");
+            assert(Rejects<IOException>(() => NvBackupService.SaveRepairBackup(folder, port, data)) &&
+                !File.Exists(manifest) && File.ReadAllText(second) == "existing",
+                "A second backup collision cannot publish a completed manifest or replace the old file");
+            folder = Directory.CreateDirectory(Path.Combine(dir, "invalid")).FullName;
+            data[1] = new byte[127];
+            assert(Rejects<InvalidDataException>(() => NvBackupService.SaveRepairBackup(folder, port, data)) &&
+                Directory.GetFiles(folder).Length == 0, "All backup lengths must match before creating any raw file");
+        }
+
         public static void Run(Action<bool, string> assert)
         {
             string dir = Path.Combine(Path.GetTempPath(), "opendft-qcn-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
             try {
+                TestRepairBackup(dir, assert);
                 byte[] data = new byte[128]; for (int i=0; i<data.Length; i++) data[i]=(byte)i;
                 var records = new List<NvRecord> { new NvRecord { Item=42, Subscription=-1, Data=data }, new NvRecord { Item=65535, Subscription=1, Data=data } };
                 foreach (string ext in new string[] { ".qcn", ".xqcn" }) {

@@ -27,7 +27,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "[2/3] Birim testleri derleniyor..." -ForegroundColor Cyan
 & $csc -nologo -target:exe -out:"tests\OpenDFT.Tests.exe" `
     -r:"$fx\System.Security.dll" "src\TwrpEfs.cs" "src\TwrpTar.cs" "tests\TwrpEfsTests.cs" "src\FirmwareInspector.cs" "tests\FirmwareInspectorTests.cs" `
-    "src\DiagQcnFiles.cs" "src\ReferenceQcn.cs" "tests\ReferenceQcnTests.cs" `
+    "src\DiagQcnFiles.cs" "src\ReferenceQcn.cs" "tests\ReferenceQcnTests.cs" "tests\DiagProbeTests.cs" `
     -r:"$fx\System.Xml.dll" `
     -r:"$fx\System.Xml.Linq.dll" `
     -r:"$fx\System.Management.dll" `

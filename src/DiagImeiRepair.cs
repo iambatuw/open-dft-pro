@@ -50,12 +50,15 @@ namespace OpenDFT
         }
         internal static bool IsEmptyIdentity(byte[] data)
         {
+            if (data == null || data.Length != 128) return false;
             return DecodeImei(data) == "000000000000000" || data.Take(9).All(b => b == 0) ||
                 data.Take(9).All(b => b == 255);
         }
 
         internal static void PrepareOriginalRestore(byte[] original, byte[] requested)
         {
+            if (original == null || requested == null || original.Length != 128 || requested.Length != 128)
+                throw new InvalidDataException("Incomplete NV identity record. No overwrite.");
             string imei = DecodeImei(requested);
             if (!OutputParsers.IsValidImei(imei))
                 throw new InvalidDataException("Invalid factory IMEI in the selected stream.");

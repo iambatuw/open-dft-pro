@@ -513,6 +513,39 @@ try {
     $first = $fields[2].Children[0].Child.Children[1]
     $second = $fields[3].Children[0].Child.Children[1]
     if ($first.IsEnabled -or $second.IsEnabled -or $card[0].IsEnabled) { throw 'Repair form initially active' }
+    if ($first.ToolTip -ne 'IMEI (NV 1)' -or $second.ToolTip -ne 'IMEI (NV 2)' -or
+        $fields[2].Children[1].ToolTip -ne $first.ToolTip -or $fields[3].Children[1].ToolTip -ne $second.ToolTip) {
+        throw 'Repair form labels do not match indexed NV targets'
+    }
+    if ($first.MaxLength -le 15 -or $second.MaxLength -le 15) { throw 'An overlong paste could be truncated to 15 digits' }
+    $diagInfo = [OpenDFT.DiagDeviceInfo]::new()
+    $diagInfo.ComPort = 'TEST'
+    $diagInfo.ModemModel = 'test.lab'
+    $diagInfo.MsmVersion = '17'
+    $diagInfo.LegacyImei = 'Empty'
+    $diagInfo.Imei1 = 'Empty'
+    $diagInfo.Imei2 = 'Bad parameter (NV status 6)'
+    $diagInfo.WifiMac = '020304050607'
+    $diagInfo.BtMac = '070605040302'
+    $diagInfo.GetType().GetProperty('UnavailableFields').SetValue($diagInfo,1)
+    $showDiag = $type.GetMethod('AppendDiagResult',$flags)
+    $log.Blocks.Clear()
+    $showDiag.Invoke($window,@($diagInfo,[TimeSpan]::FromSeconds(2)))
+    $report = [Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text
+    if ($report -notmatch 'Modem model:\s*test\.lab' -or $report -notmatch 'MSM Version:\s*17') {
+        throw 'Modem model label or MSM version is incorrect'
+    }
+    if (!$report.Contains('IMEI (Default)') -or !$report.Contains('IMEI (NV 1)') -or !$report.Contains('IMEI (NV 2)') -or
+        !$report.Contains('NV status 6') -or !$report.Contains('[Partial] 1 of 5') -or $report.Contains('[Success]')) {
+        throw 'Incomplete DIAG results either lack a reason or report success'
+    }
+    $diagInfo.Imei2 = 'Empty'
+    $diagInfo.GetType().GetProperty('UnavailableFields').SetValue($diagInfo,0)
+    $log.Blocks.Clear()
+    $showDiag.Invoke($window,@($diagInfo,[TimeSpan]::FromSeconds(2)))
+    $report = [Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text
+    if (!$report.Contains('[Success]') -or $report.Contains('[Partial]')) { throw 'Complete DIAG result not marked successful' }
+    Write-Output 'Passed full and partial DIAG report checks with synthetic data.'
     $log.Blocks.Clear()
     $card[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
     if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('Repair blocked')) {
@@ -522,17 +555,22 @@ try {
         $fields[$row].Children[1].IsChecked = $true
         $fields[0].IsChecked = $true
         $inputBox = $fields[$row].Children[0].Child.Children[1]
-        foreach ($invalid in '123','000000000000000','111111111111111','not-numeric') {
+        foreach ($invalid in '123','000000000000000','111111111111111','not-numeric','4901542032375189','490154203237518 ') {
             $inputBox.Text = $invalid
             if ($card[0].IsEnabled) { throw "Invalid entry permitted for row $row" }
         }
+        $inputBox.Text = '490154203237518'
+        if (!$card[0].IsEnabled) { throw "Valid synthetic input permanently blocked for row $row" }
+        $fields[0].IsChecked = $false
+        if ($card[0].IsEnabled) { throw 'Repair remained enabled after revoking consent' }
+        $fields[0].IsChecked = $true
         $fields[$row].Children[1].IsChecked = $false
         $inputBox.Clear()
     }
     $fields[2].Children[1].IsChecked = $true
     $fields[3].Children[1].IsChecked = $true
     $first.Text = $second.Text = '490154203237518'
-    if ($card[0].IsEnabled) { throw 'Duplicate input across both SIM slots was accepted' }
+    if ($card[0].IsEnabled) { throw 'Duplicate input across both NV arrays was accepted' }
     $fields[2].Children[1].IsChecked = $false
     $fields[3].Children[1].IsChecked = $false
     $first.Clear()
@@ -560,6 +598,8 @@ try {
     $entry.Text = '123'
     $fields[1].SelectedIndex = 1
     if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Mode change retained prior input' }
+    if ($first.ToolTip -ne 'IMEI (Default)' -or $fields[2].Children[1].ToolTip -ne $first.ToolTip -or
+        $fields[3].Children[1].IsEnabled -or $second.IsEnabled) { throw 'Default mode mislabels the target or enables a second record' }
     $fields[0].IsChecked = $true
     $entry.Text = '123'
     $scanning.SetValue($window,$true)

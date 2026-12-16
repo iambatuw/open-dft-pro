@@ -4,7 +4,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 
 ## 16 Aralık denetimi
 
-Windows'ta standart derlemede **483 test**, yerel Google USB r13 arşiviyle **485 test** geçti. Otomatik testler çevrimdışı çalıştı. Ayrı bir ADB oturumunda Xiaomi.eu üzerinde CIT ve eski MTB kullanıcı paneli açıldı. Yeni MTB ana ekranı çevrimdışı sınandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
+Windows'ta standart derlemede **510 test**, yerel Google USB r13 arşiviyle **512 test** geçti. Son karşılaştırmada testler çevrimdışı çalıştı. Daha önceki bir ADB oturumunda Xiaomi.eu üzerinde CIT ve eski MTB kullanıcı paneli açıldı. Yeni MTB ana ekranı çevrimdışı sınandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
 
 | Denetim | Sonuç |
 | --- | --- |
@@ -46,13 +46,28 @@ Windows'ta standart derlemede **483 test**, yerel Google USB r13 arşiviyle **48
 | `NVRAM + NVDATA` | [TWRP yedekleme akışında](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/partitionmanager.cpp) iki ayrı bölüm aranır. NVDATA dosya yedeği veya ham imaj olabilir. Birleşik arşiv her iki bölüm tanımına ve cihaza bağlıdır. Tekil yedeklerin biçimi korunur. | Simülasyonda tek yedekleme isteği, tek geri yükleme, eksik ve yinelenen imajlar, cihaz uyuşmazlığı, aynı blok aygıtı, ikinci imajın boyut farkı ve kısmi yazma denendi. Karma EXT4 ve ham imaj arşivi ayrıştırıldı. Fiziksel cihazda doğrulanmadı. |
 | `Wipe EFS` / `Wipe EFS(adb) New` | Devre dışı. [TWRP komut işleyicisinde](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/openrecoveryscript.cpp) genel bir EFS sıfırlama işlemi yok. | Bölüm silme denenmedi. |
 | `Backup Mass App` | Uygulamanın ana ve ek APK dosyalarını ayrı bir geçici klasörde toplar. Tüm dosyalar denetimden geçince uygulama klasörü yayımlanır. | Çoklu seçim, bozuk ikinci dosya, iptal ve eski yedeği koruma yerel olarak test edildi. Fiziksel cihaz testi gerekli. |
-| `Repair [Diag]` | Eski NV 550 ve SIM 1/2 indeksli NV 550 için ayrı girdi ve yedek; yazma yanıtı ve geri okuma karşılaştırması. | Fiziksel modem, SIM eşlemesi ve yeniden başlatma sonrası kalıcılık doğrulanmadı. |
+| `Repair [Diag]` | `Default` veya ayrı ayrı seçilebilen `NV 1` ve `NV 2` için giriş, işlem öncesi yedek ve geri okuma karşılaştırması. | Fiziksel modem, SIM eşlemesi ve yeniden başlatma sonrası kalıcılık doğrulanmadı. |
 | `Install Drivers` | Yerel INF/ZIP içinden Windows `pnputil` ile kurulum, USB aygıt hatası taraması | Gerçek UAC/sürücü yükleme canlı sistemde denenmedi. |
 | Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |
 | `Root / Boot` | ADB root kontrolü, açılışlar arası karşılaştırma, kilit durumu ve geçici başlatma ayrı işlemlerdir. | Sentetik ADB ve Fastboot yanıtlarıyla sınandı. Fiziksel açılış veya kalıcı root kurulumu yapılmadı. |
 | `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
 
 ## TR Tools PRO ile karşılaştırma
+
+### 2.0.6.1 sürümünde DIAG ve Repair
+
+TR Tools kurulumunda kaynak kodu veya eşleşen hata ayıklama simgeleri bulunmadı. REA ile incelenen yerel EXE'nin 22 normal ve 640 gecikmeli içe aktarım kaydı arasında USB işlevleri var. Bu kayıtlar hangi işlevin hangi düğmeden çağrıldığını göstermiyor. Karşılaştırmanın TR Tools tarafı Windows kontrollerine, OpenDFT tarafı C# kaynak koduna, derlenmiş .NET çağrılarına ve çevrimdışı testlere dayanıyor. İki programın seri port trafiği karşılaştırılmadı.
+
+| TR Tools içinde görülen kontrol | OpenDFT'de doğrulanan akış | Açık kalan nokta |
+| --- | --- | --- |
+| `Read Info (Diag)` | [MainWindow](src/MainWindow.cs) seçilen portu okuma öncesinde ve sonrasında denetler. [DiagPortProbe](src/DiagPortProbe.cs) sürüm ve beş NV alanını ayrı işler. Alana özgü ret veya yanıt zaman aşımı `Partial` sonucunu verir. Kopma, hatalı eşleşme ve belirsiz ret işlemi durdurur. | TR Tools'un eksik veriyi nasıl yorumladığı bilinmiyor. |
+| `Imei Repair` | Xiaomi Special içindeki `Repair [Diag]` dosya seçtirmez. [DiagImeiRepair](src/DiagImeiRepair.cs) seçimi doğrular. [NvBackupService](src/NvBackupService.cs) değişiklikten önce tüm kayıtları okur. Farklı veya tanınmayan dolu kimlikte işlemi durdurur. Aynı değer eşleşirse yazmayı atlar. | Adı aynı olan işlem, aynı fiziksel SIM eşleşmesini veya aynı izinleri garanti etmez. |
+| `Diag Mode` ve `Adb Mode` | OpenDFT'de bu seçim yalnızca bitişik `Read Info` düğmesini etkiler. Onarım ve QCN için seçilen Diagnostics portu kullanılır. | TR Tools'taki yöntem seçiminin hangi işlemleri etkilediği doğrulanamadı. |
+| `Read Qcn` ve `Write Qcn` | Referansla okuma birden fazla dizi içerebilir. Geri yükleme seçilen dizinin numaralı kayıtlarıyla sınırlıdır. `Repair [Diag]` ham kayıtları, `WRITE QCN` ise işlemden önceki hedef kayıtları QCN veya XQCN olarak saklar. | TR Tools'un dosya ve cihaz kapsamıyla eşdeğerlik doğrulanmadı. |
+
+[Sürüm yanıtındaki](https://github.com/linux-mobile-broadband/ModemManager/blob/main/libqcdm/src/dm-commands.h#L262-L277) metin model adı ile sayısal MSM sürümü ayrı alanlardır. [ModemManager'ın ayrıştırıcısı](https://github.com/linux-mobile-broadband/ModemManager/blob/main/libqcdm/src/commands.c#L301-L331) da metni model olarak okur. [NV durumları](https://github.com/linux-mobile-broadband/ModemManager/blob/main/libqcdm/src/nv-items.h#L22-L29) ve [qfenix tanımları](https://github.com/iamromulan/qfenix/blob/master/diag.h#L94-L102) esas alındı. Okuma sırasında her erişilemeyen alanın korumalı olduğu varsayılmaz.
+
+[Yapay DIAG yanıtları](tests/DiagProbeTests.cs), [diskte geri dönüş yedekleri](tests/QcnFileTests.cs) ve [WPF olayları](tests/WorkspaceSmoke.ps1) ayrı sınandı. İkinci yedek dosyasının oluşturulamadığı durumda var olan dosya korundu ve tamamlanmış yedek listesi oluşmadı. Gerçek bir cihazda kimlik yazma, yeniden başlatma veya şebeke kaydı denemesi yapılmadı.
 
 ### 2.0.6.1 incelemesi ve QCN kapsamı
 
@@ -134,7 +149,7 @@ Kilitli bootloader için genel bir “temp unlock” Fastboot komutu yoktur. [Xi
 
 `Enable Diag(No Root)` menüsündeki yerel APK kurulumunu kullanıcı seçer. APK otomatik indirilmez veya otomatik başlatılmaz.
 
-[QFenix DIAG uygulamasındaki](https://github.com/lukejenkins/qfenix/blob/master/diag.c) paket alanları standart ve indeksli NV okuma/yazma protokolü için incelendi. Açık kaynak uygulamanın SIM 1 için indeks 1 kullanması dikkate alındı; OpenDFT SIM 2 için indeks 2 gönderir. Modem izin hatalarında işlem durur. Geri okuma yapılır. Otomatik erişim açma veya EFS silme uygulanmaz.
+[QFenix DIAG uygulamasındaki](https://github.com/iamromulan/qfenix/blob/master/diag.c) paket alanları incelendi. Önceki sürümdeki SIM adlandırması fiziksel yuva sırasını kanıtlamıyordu. OpenDFT kayıtları `Default`, `NV 1` ve `NV 2` olarak gösterir. Erişim reddedilince farklı bir diziye otomatik geçilmez. Otomatik erişim açma veya EFS silme uygulanmaz.
 
 DFT Pro ile ilişkilendirilen `midiag.apk` hakkındaki kamuya açık açıklamalar ağırlıkla Android 11–12 / eski MIUI sürümlerinden söz eder; [HyperOS 2 hakkındaki saha raporu](https://www.ceptelefonutamirkursu.com/cep_tamir_kursu/hyper-os-2-0-android-14-15-cihazlarda-midiag-apk-calismiyor.html) uyumluluğun genel olmadığını bildirir. Bu yüzden OpenDFT üçüncü taraf APK'yı paketlemez veya internetten indirmez. Kullanıcının seçtiği yerel APK, mevcut ADB kurulum onayından geçer.
 

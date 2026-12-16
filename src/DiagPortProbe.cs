@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.IO.Ports;
 using System.Linq;
 using System.Text;
@@ -12,6 +13,7 @@ namespace OpenDFT
         public string ComPort { get; set; }
         public string CompileDate { get; set; }
         public string CompileTime { get; set; }
+        public string ModemModel { get; set; }
         public string MsmVersion { get; set; }
         public string MobileModel { get; set; }
         public string RawSummary { get; set; }
@@ -20,6 +22,7 @@ namespace OpenDFT
         public string Imei2 { get; set; }
         public string WifiMac { get; set; }
         public string BtMac { get; set; }
+        public int UnavailableFields { get; internal set; }
     }
 
     // Minimal Qualcomm DIAG version & read-only NV telemetry probe.
@@ -120,12 +123,15 @@ namespace OpenDFT
 
         public static DiagDeviceInfo ParseVersionResponse(string comPort, byte[] response)
         {
-            if (response == null || response.Length <= 1 || response[0] != 0x00) return null;
+            // libqcdm DMCmdVersionInfoRsp has a fixed 55-byte prefix. model[8] and msm_ver are distinct.
+            if (response == null || response.Length < 55 || response[0] != 0x00) return null;
             var info = new DiagDeviceInfo { ComPort = comPort };
             info.CompileDate = ReadAsciiSlice(response, 1, 11);
             info.CompileTime = ReadAsciiSlice(response, 12, 8);
-            info.MsmVersion = ReadAsciiSlice(response, 39, 8);
-            if (response.Length > 49) info.MobileModel = response[49].ToString();
+            info.ModemModel = ReadAsciiSlice(response, 39, 8);
+            if (info.CompileDate == null && info.CompileTime == null && info.ModemModel == null) return null;
+            info.MobileModel = response[49].ToString();
+            info.MsmVersion = response[53].ToString();
             var text = new StringBuilder();
             for (int i = 1; i < response.Length && text.Length < 80; i++)
                 if (response[i] >= 32 && response[i] <= 126) text.Append((char)response[i]);
@@ -164,17 +170,24 @@ namespace OpenDFT
 
         public static DiagDeviceInfo ReadDiagDeviceInfo(string comPort, out string error)
         {
+            return ReadDiagDeviceInfo(comPort, out error, () => false);
+        }
+
+        public static DiagDeviceInfo ReadDiagDeviceInfo(string comPort, out string error, Func<bool> cancelled)
+        {
             error = null;
             if (string.IsNullOrWhiteSpace(comPort) || !System.Text.RegularExpressions.Regex.IsMatch(comPort, @"^COM\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             {
                 error = "Invalid DIAG COM port.";
                 return null;
             }
-            DiagDeviceInfo info = null;
+            if (cancelled == null) cancelled = () => false;
+            if (cancelled()) throw new OperationCanceledException();
             try
             {
                 using (var port = new SerialPort(comPort, 115200, Parity.None, 8, StopBits.One))
                 {
+                    DiagDeviceInfo info = null;
                     port.ReadTimeout = 300;
                     port.WriteTimeout = 1000;
                     port.Open();
@@ -185,10 +198,12 @@ namespace OpenDFT
                     var timer = Stopwatch.StartNew();
                     while (timer.ElapsedMilliseconds < 3000)
                     {
+                        if (cancelled()) throw new OperationCanceledException();
                         int next;
                         try { next = port.ReadByte(); }
                         catch (TimeoutException) { continue; }
                         frame.Add((byte)next);
+                        if (frame.Count > 16384) throw new IOException("Oversized DIAG version frame.");
                         if (next != 0x7e) continue;
                         byte[] response = Decode(frame.ToArray());
                         frame.Clear();
@@ -200,45 +215,77 @@ namespace OpenDFT
                         error = comPort + " did not answer the DIAG version request.";
                         return null;
                     }
-                    ReadIdentityArrays(info, subscription => TryReadNvRaw(port, 550, subscription));
-                    info.WifiMac = FormatMac(TryReadNvRaw(port, 4678, -1), false);
-                    info.BtMac = FormatMac(TryReadNvRaw(port, 447, -1), true);
+                    ReadNvFields(info, nvRequest => DiagNvSession.Exchange(port, nvRequest, 1500), cancelled);
+                    return info;
                 }
-                return info;
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                if (info != null) return info;
                 error = comPort + ": " + ex.Message;
                 return null;
             }
         }
 
-        private static byte[] TryReadNvRaw(SerialPort port, ushort item, int subscription)
+        internal static void ReadNvFields(DiagDeviceInfo info, Func<byte[], byte[]> exchange, Func<bool> cancelled)
         {
+            Func<ushort, int, byte[]> read = (item, subscription) =>
+            {
+                if (cancelled()) throw new OperationCanceledException();
+                var request = DiagNvSession.Request(item, subscription, false, null);
+                return DiagNvSession.Parse(request, exchange(request));
+            };
+            ReadIdentityArrays(info, subscription => read(550, subscription));
+            info.WifiMac = ReadField(info, () => read(4678, -1), data => FormatMac(data, false));
+            info.BtMac = ReadField(info, () => read(447, -1), data => FormatMac(data, true));
+            if (cancelled()) throw new OperationCanceledException();
+        }
+
+        // A field-specific rejection is not a dead port. Transport errors and malformed frames must propagate.
+        private static string ReadField(DiagDeviceInfo info, Func<byte[]> read, Func<byte[], string> format)
+        {
+            string reason;
             try
             {
-                var req = DiagNvSession.Request(item, subscription, false, null);
-                return DiagNvSession.Parse(req, DiagNvSession.Exchange(port, req, 1500));
+                byte[] data = read();
+                if (data == null || data.Length != 128) reason = "Unavailable";
+                else
+                {
+                    string result = format(data);
+                    if (result != null) return result;
+                    reason = "Unrecognized record";
+                }
             }
-            catch { return null; }
+            catch (NvStatusException ex)
+            {
+                switch (ex.Status)
+                {
+                    case 5: reason = "Inactive (NV status 5)"; break;
+                    case 6: reason = "Bad parameter (NV status 6)"; break;
+                    case 8: reason = "Not defined (NV status 8)"; break;
+                    default: throw;
+                }
+            }
+            catch (DiagParameterException) { reason = "Bad parameter (DIAG 0x14)"; }
+            catch (TimeoutException) { reason = "Timed out"; }
+            info.UnavailableFields++;
+            return reason;
         }
 
         internal static void ReadIdentityArrays(DiagDeviceInfo info, Func<int, byte[]> read)
         {
             // An indexed read failure must never relabel the legacy record as an indexed one.
-            info.LegacyImei = DescribeIdentity(read(-1));
-            info.Imei1 = DescribeIdentity(read(0));
-            info.Imei2 = DescribeIdentity(read(1));
+            info.UnavailableFields = 0;
+            info.LegacyImei = ReadField(info, () => read(-1), DescribeIdentity);
+            info.Imei1 = ReadField(info, () => read(0), DescribeIdentity);
+            info.Imei2 = ReadField(info, () => read(1), DescribeIdentity);
         }
 
         private static string DescribeIdentity(byte[] data)
         {
-            if (data == null || data.Length != 128) return "Protected / Unavailable";
             if (DiagImeiRepair.IsEmptyIdentity(data)) return "Empty";
             string value = DiagImeiRepair.DecodeImei(data);
-            if (!OutputParsers.IsValidImei(value)) return "Unrecognized record";
-            return value;
+            return OutputParsers.IsValidImei(value) ? value : null;
         }
 
         public static ActionResult ReadVersion(string comPort)

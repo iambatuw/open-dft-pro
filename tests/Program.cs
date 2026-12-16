@@ -554,6 +554,7 @@ namespace OpenDFT.Tests
             QcnFileTests.Run(Assert);
             ReferenceQcnTests.Run(Assert);
             TwrpEfsTests.Run(Assert);
+            DiagProbeTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));
             Environment.Exit(_failed == 0 ? 0 : 1);
@@ -1031,13 +1032,13 @@ namespace OpenDFT.Tests
             encodedBytes.CopyTo(legacyOnly, 0);
             DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == -1 ? legacyOnly : sub == 0 ? null : new byte[128]);
             Assert(identityInfo.LegacyImei == originalImei &&
-                identityInfo.Imei1 == "Protected / Unavailable" && identityInfo.Imei2 == "Empty",
+                identityInfo.Imei1 == "Unavailable" && identityInfo.Imei2 == "Empty" && identityInfo.UnavailableFields == 1,
                 "DIAG shows the full default value and distinguishes unavailable and empty records");
             DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == 1 ? legacyOnly : new byte[] { 0 });
-            Assert(identityInfo.LegacyImei == "Protected / Unavailable" && identityInfo.Imei1 == "Protected / Unavailable" &&
+            Assert(identityInfo.LegacyImei == "Unavailable" && identityInfo.Imei1 == "Unavailable" &&
                 identityInfo.Imei2 == originalImei, "Only the responding array can report its full identity");
             DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == 0 ? legacyOnly : null);
-            Assert(identityInfo.Imei1 == originalImei && identityInfo.Imei2 == "Protected / Unavailable", "Full first identity never substitutes for an unavailable second one");
+            Assert(identityInfo.Imei1 == originalImei && identityInfo.Imei2 == "Unavailable", "Full first identity never substitutes for an unavailable second one");
             bool invalidChecksum = false;
             try { DiagImeiRepair.EncodeImei("490154203237519"); } catch (ArgumentException) { invalidChecksum = true; }
             Assert(invalidChecksum, "Rejects wrong IMEI checksum before transport");
@@ -1050,9 +1051,11 @@ namespace OpenDFT.Tests
             System.Text.Encoding.ASCII.GetBytes("23:36:31").CopyTo(verPacket, 12);
             System.Text.Encoding.ASCII.GetBytes("sm7150.g").CopyTo(verPacket, 39);
             verPacket[49] = 255;
+            verPacket[53] = 17;
             var diagVer = DiagPortProbe.ParseVersionResponse("COM4", verPacket);
             Assert(diagVer != null && diagVer.CompileDate == "Apr 20 2021" && diagVer.CompileTime == "23:36:31" &&
-                   diagVer.MsmVersion == "sm7150.g" && diagVer.MobileModel == "255", "ParseVersionResponse extracts DIAG version fields");
+                   diagVer.ModemModel == "sm7150.g" && diagVer.MsmVersion == "17" && diagVer.MobileModel == "255",
+                   "ParseVersionResponse distinguishes modem model, MSM version and mobile model");
             Assert(DiagPortProbe.FormatMac(new byte[] { 0x4C, 0xF2, 0x02, 0x83, 0x27, 0x6C }, false) == "4CF20283276C" &&
                    DiagPortProbe.FormatMac(new byte[] { 0x14, 0x89, 0x83, 0x02, 0xF2, 0x4C }, true) == "4CF202838914",
                    "FormatMac handles normal and reversed BD_ADDR order");

@@ -2,11 +2,46 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace OpenDFT
 {
     public static class NvBackupService
     {
+        // Keep a raw pre-operation snapshot separate from QCN files. Publish the manifest last.
+        internal static void SaveRepairBackup(string folder, ComPortInfo port, IDictionary<int, byte[]> originals)
+        {
+            if (originals == null || originals.Count == 0 || originals.Any(pair =>
+                pair.Key < -1 || pair.Key > 1 || pair.Value == null || pair.Value.Length != 128))
+                throw new InvalidDataException("Invalid repair backup records.");
+            var lines = new List<string> {
+                "Format: raw 128-byte NV 550 (not QCN)", "Port: " + port.ComPort,
+                "PNP: " + port.PnpDeviceId, "UTC: " + DateTime.UtcNow.ToString("o")
+            };
+            using (var sha = SHA256.Create())
+            {
+                foreach (var pair in originals.OrderBy(p => p.Key))
+                {
+                    string name = "nv550_subscription" + pair.Key + ".original.bin";
+                    SaveVerifiedFile(Path.Combine(folder, name), pair.Value);
+                    lines.Add("Sub=" + pair.Key + " Array=" + DiagNvSession.ArrayLabel(pair.Key) +
+                        " File=" + name + " SHA256=" + BitConverter.ToString(sha.ComputeHash(pair.Value)).Replace("-", ""));
+                }
+            }
+            SaveVerifiedFile(Path.Combine(folder, "manifest.txt"), Encoding.UTF8.GetBytes(string.Join("\r\n", lines)));
+        }
+
+        private static void SaveVerifiedFile(string path, byte[] data)
+        {
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(data, 0, data.Length);
+                file.Flush(true);
+            }
+            if (!File.ReadAllBytes(path).SequenceEqual(data)) throw new IOException("Backup verification failed.");
+        }
+
         public static List<NvRecord> Scan(Func<byte[], byte[]> exchange, int subscription, int maxId,
             Func<bool> cancelled, Action<int, int> progress, Action<int> rejectedParameter = null,
             Action<int> rejectedCommand = null)
@@ -52,7 +87,7 @@ namespace OpenDFT
             {
                 if (!(ex is IOException || ex is TimeoutException)) throw;
                 throw new IOException("Cannot read NV " + record.Item + " on " +
-                    (record.Subscription == -1 ? "Legacy" : "index " + (record.Subscription + 1)) +
+                    DiagNvSession.ArrayLabel(record.Subscription) +
                     ". " + ex.Message, ex);
             }
         }
@@ -89,11 +124,19 @@ namespace OpenDFT
         public static int Restore(Func<byte[], byte[]> exchange, IEnumerable<NvRecord> source, bool skipImei,
             Action<List<NvRecord>> saveRollback, Func<bool> cancelled, Action<string> journal, Action<int, int> progress)
         {
-            var records = source.Where(r => !skipImei || r.Item != 550)
-                .Select(r => new NvRecord { Item = r.Item, Subscription = r.Subscription, Data = (byte[])r.Data.Clone() }).ToList();
+            if (source == null) throw new ArgumentNullException("source");
+            var records = new List<NvRecord>();
+            foreach (var record in source)
+            {
+                if (record == null || record.Data == null || record.Data.Length != 128 ||
+                    record.Subscription < -1 || record.Subscription > 1)
+                    throw new InvalidDataException("Invalid NV record.");
+                if (skipImei && record.Item == 550) continue;
+                records.Add(new NvRecord { Item = record.Item, Subscription = record.Subscription, Data = (byte[])record.Data.Clone() });
+            }
             if (records.Count == 0) throw new IOException("No records remain after the Skip IMEI filter.");
-            if (records.Any(r => r.Data.Length != 128 || r.Subscription < -1 || r.Subscription > 1) ||
-                records.GroupBy(r => r.Subscription + ":" + r.Item).Any(g => g.Count() != 1)) throw new IOException("Invalid or duplicate NV records.");
+            if (records.GroupBy(r => r.Subscription + ":" + r.Item).Any(g => g.Count() != 1))
+                throw new IOException("Duplicate NV records.");
             var originals = new List<NvRecord>();
             foreach (var record in records)
             {

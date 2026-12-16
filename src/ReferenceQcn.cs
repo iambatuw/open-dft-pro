@@ -75,7 +75,7 @@ namespace OpenDFT
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is TimeoutException)) throw;
-                string array = key.Subscription < 0 ? "Default" : "NV " + (key.Subscription + 1);
+                string array = DiagNvSession.ArrayLabel(key.Subscription);
                 throw new IOException(array + ", item " + key.Item + ". " + ex.Message, ex);
             }
         }
