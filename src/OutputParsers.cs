@@ -10,6 +10,19 @@ namespace OpenDFT
 {
     public static class OutputParsers
     {
+        // For command acknowledgements only. A logcat entry may describe an unrelated failure.
+        internal static string CommandError(string output)
+        {
+            const string pattern = @"^(?:(?:adb|fastboot)(?:\.exe)?:\s*)?(?:error\b|failure\b|failed\b|exception\b|(?:java\.lang\.)?securityexception\b|permission (?:denial|denied)\b|unknown command\b|can't find service\b)|\bFAILED\s*\(";
+            foreach (var line in (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string text = line.Trim();
+                if (Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    return text;
+            }
+            return null;
+        }
+
         public static List<AdbDevice> ParseAdbDevices(string output)
         {
             var list = new List<AdbDevice>();
@@ -169,66 +182,93 @@ namespace OpenDFT
         public static List<string> ParseTelephonyRegistry(string dumpsysOutput)
         {
             var summary = new List<string>();
-            if (string.IsNullOrWhiteSpace(dumpsysOutput))
-            {
-                summary.Add("Telephony Registry : No data available");
-                return summary;
-            }
-
-            var lines = dumpsysOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            int simIndex = 0;
-
+            var lines = (dumpsysOutput ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            bool explicitPhones = lines.Any(line => Regex.IsMatch(line, @"^\s*Phone Id\s*=", RegexOptions.IgnoreCase));
+            int slot = 0;
+            bool hasService = false;
+            var seen = new HashSet<int>();
             foreach (var raw in lines)
             {
                 string line = raw.Trim();
-                // Some Android releases prefix each phone's fields with "Phone Id=X".
-                // Never print the raw ServiceState object: it can span thousands of characters.
-                int stateOffset = line.IndexOf("mServiceState=", StringComparison.OrdinalIgnoreCase);
-                if (stateOffset > 0) line = line.Substring(stateOffset);
+                var phone = Regex.Match(line, @"^Phone Id\s*=\s*(\d+)(?:\s+|[,:]\s*|$)", RegexOptions.IgnoreCase);
+                if (phone.Success)
+                {
+                    int phoneId;
+                    slot = int.TryParse(phone.Groups[1].Value, out phoneId) && phoneId < 16 ? phoneId + 1 : 0;
+                    hasService = false;
+                    line = line.Substring(phone.Length).Trim();
+                }
+                else if (line.StartsWith("Phone Id", StringComparison.OrdinalIgnoreCase))
+                {
+                    slot = 0;
+                    hasService = false;
+                    continue;
+                }
+
                 if (line.StartsWith("mServiceState=", StringComparison.OrdinalIgnoreCase))
                 {
-                    simIndex++;
-                    string voice = ExtractMatch(line, @"mVoiceRegState=\d+\(([^)]+)\)", "-");
-                    string data = ExtractMatch(line, @"mDataRegState=\d+\(([^)]+)\)", "-");
-                    string op = ExtractMatch(line, @"mOperatorAlphaLong=([^,}]+)", "-").Trim();
-                    string voiceTech = ExtractMatch(line, @"getRilVoiceRadioTechnology=\d+\(([^)]+)\)", "-");
-                    string dataTech = ExtractMatch(line, @"getRilDataRadioTechnology=\d+\(([^)]+)\)", "-");
+                    hasService = false;
+                    if (!explicitPhones) slot++;
+                    if (slot < 1 || slot > 16 || seen.Contains(slot)) continue;
+                    string voice = ExtractMatch(line, @"mVoiceRegState=\d+\(([A-Za-z_ ]{1,40})\)", "-");
+                    string data = ExtractMatch(line, @"mDataRegState=\d+\(([A-Za-z_ ]{1,40})\)", "-");
+                    if (voice == "-" && data == "-") continue;
+                    seen.Add(slot);
+                    hasService = true;
+                    string op = ExtractMatch(line, @"mOperatorAlphaLong=([^,{}\[\]]{1,64})(?=[,}]|$)", "-").Trim();
+                    if (op == "null" || op == "-" || op.Length == 0)
+                        op = ExtractMatch(line, @"mOperatorAlphaShort=([^,{}\[\]]{1,64})(?=[,}]|$)", "-").Trim();
+                    if (op == "null" || op.Length == 0 || op.Any(char.IsControl)) op = "-";
+                    string voiceTech = ExtractMatch(line, @"getRilVoiceRadioTechnology=\d+\(([^(){}]{1,32})\)", "-");
+                    string dataTech = ExtractMatch(line, @"getRilDataRadioTechnology=\d+\(([^(){}]{1,32})\)", "-");
                     string bw = ExtractMatch(line, @"mCellBandwidths=\[(\d+)(?:,|\])", "");
-                    string mcc = ExtractMatch(line, @"mMcc=([^,\s}]+)", "");
-                    string mnc = ExtractMatch(line, @"mMnc=([^,\s}]+)", "");
-                    if (mcc.Length == 0 || mnc.Length == 0)
-                    {
-                        string numeric = ExtractMatch(line, @"mOperatorNumeric=(\d{5,6})", "");
-                        if (numeric.Length >= 5) { mcc = numeric.Substring(0, 3); mnc = numeric.Substring(3); }
-                    }
-                    string mccMnc = (!string.IsNullOrEmpty(mcc) && !string.IsNullOrEmpty(mnc)) ? (mcc + "-" + mnc) : "-";
-
-                    if ((voice == "OUT_OF_SERVICE" || voice == "POWER_OFF") && (op == "null" || op == "-"))
-                    {
-                        summary.Add(string.Format("SIM Slot {0}       : ABSENT / OUT_OF_SERVICE", simIndex));
-                    }
-                    else
-                    {
-                        int bwKhz;
-                        string bwText = int.TryParse(bw, out bwKhz) && bwKhz > 0 ? string.Format(" ({0} MHz)", bwKhz / 1000.0) : "";
-                        summary.Add(string.Format("SIM Slot {0}       : Voice={1} | Data={2}", simIndex, voice, data));
-                        summary.Add(string.Format("  Operator / RAT : {0} [{1}] | Voice={2} | Data={3}{4}", op, mccMnc, voiceTech, dataTech, bwText));
-                        string vops = ExtractMatch(line, @"(?:mVopsSupport|mVopsSupported|mVopsInfo)=([^,}]+)", "");
-                        if (vops.Length > 0) summary.Add("  VoPS / VoLTE   : " + (vops.Equals("SUPPORTED", StringComparison.OrdinalIgnoreCase) || vops.Equals("true", StringComparison.OrdinalIgnoreCase) ? "Supported" : "Unknown"));
-                    }
+                    string numeric = ExtractMatch(line, @"mOperatorNumeric=(\d{5,6})\b", "");
+                    var codes = Regex.Match(line, @"\bmMcc=(\d{3})[,\s]+mMnc=(\d{2,3})\b");
+                    string network = numeric.Length >= 5 ? numeric.Substring(0, 3) + "-" + numeric.Substring(3) :
+                        codes.Success ? codes.Groups[1].Value + "-" + codes.Groups[2].Value : "-";
+                    int khz;
+                    string width = int.TryParse(bw, out khz) && khz > 0 && khz <= 400000
+                        ? string.Format(CultureInfo.InvariantCulture, " ({0} MHz)", khz / 1000.0) : "";
+                    summary.Add(string.Format("SIM Slot {0}: Voice={1} | Data={2}", slot, voice, data));
+                    if (op != "-" || network != "-" || voiceTech != "-" || dataTech != "-")
+                        summary.Add(string.Format("Operator / RAT: {0} [{1}] | Voice={2} | Data={3}{4}", op, network, voiceTech, dataTech, width));
+                    string vops = VopsLabel(line);
+                    if (vops != null) summary.Add("VoPS: " + vops);
                 }
-                else if (line.StartsWith("mDataConnectionState=", StringComparison.OrdinalIgnoreCase) && simIndex > 0)
+                else if (hasService && line.StartsWith("mDataConnectionState=", StringComparison.OrdinalIgnoreCase))
                 {
-                    string dc = line.Substring("mDataConnectionState=".Length).Trim();
-                    string dcLabel = dc == "2" ? "Connected" : (dc == "0" ? "Disconnected" : (dc == "-1" ? "Absent/Idle" : dc));
-                    summary.Add(string.Format("  Data Link {0}    : {1}", simIndex, dcLabel));
+                    int state;
+                    string[] labels = { "Disconnected", "Connecting", "Connected", "Suspended", "Disconnecting", "Handover" };
+                    string value = line.Substring("mDataConnectionState=".Length).Trim();
+                    string label = int.TryParse(value, out state) && state >= 0 && state < labels.Length ? labels[state] : "Unknown";
+                    summary.Add(string.Format("Data Link {0}: {1}", slot, label));
+                    hasService = false;
                 }
             }
-
-            if (summary.Count == 0)
-                summary.Add("Telephony Registry : No active phone slots parsed");
-
             return summary;
+        }
+
+        private static string VopsLabel(string line)
+        {
+            var states = new HashSet<string>();
+            // Android uses different numeric VoPS enums for LTE and NR. Neither indicates a live VoLTE call.
+            foreach (Match match in Regex.Matches(line, @"\b(Lte|Nr)VopsSupportInfo\s*[:{]\s*mVopsSupport\s*=\s*(\d+)\b", RegexOptions.IgnoreCase))
+            {
+                bool lte = match.Groups[1].Value.Equals("Lte", StringComparison.OrdinalIgnoreCase);
+                string code = match.Groups[2].Value;
+                if (code == "2" || (!lte && code == "1")) states.Add("Supported");
+                else if (code == (lte ? "3" : "0")) states.Add("Not supported");
+                else states.Add("Unknown");
+            }
+            if (states.Count > 0) return states.Count == 1 ? states.First() : "Unknown";
+            string flag = ExtractMatch(line, @"\b(?:mVopsSupport|mVopsSupported|mVopsInfo)\s*=\s*([A-Za-z0-9_]+)\b", "");
+            switch (flag.ToUpperInvariant())
+            {
+                case "TRUE": case "SUPPORTED": return "Supported";
+                case "FALSE": case "NOT_SUPPORTED": return "Not supported";
+                case "": return null;
+                default: return "Unknown";
+            }
         }
 
         private static string ExtractMatch(string input, string pattern, string fallback)
@@ -462,22 +502,51 @@ namespace OpenDFT
                 !Regex.IsMatch(output, @"(?i)Error:|Exception|Permission Denial|unable to resolve|Error type", RegexOptions.CultureInvariant);
         }
 
+        internal static System.IO.Compression.ZipArchiveEntry UniqueEntry(System.IO.Compression.ZipArchive zip, string name)
+        {
+            var matches = zip.Entries.Where(entry => entry.FullName == name).Take(2).ToArray();
+            if (matches.Length > 1) throw new InvalidDataException("Duplicate ZIP entry: " + name);
+            return matches.FirstOrDefault();
+        }
+
+        private static void CheckOtaPayload(System.IO.Compression.ZipArchiveEntry payload)
+        {
+            // Android update_engine v2. All integer fields in the 24-byte header are big-endian.
+            const int headerSize = 24;
+            if (payload.Length < headerSize) throw new InvalidDataException("Truncated OTA payload header.");
+            using (var input = new BinaryReader(payload.Open()))
+            {
+                if (!input.ReadBytes(4).SequenceEqual(new byte[] { 67, 114, 65, 85 }))
+                    throw new InvalidDataException("Invalid OTA payload header.");
+                long version = System.Net.IPAddress.NetworkToHostOrder(input.ReadInt64());
+                if (version != 2) throw new InvalidDataException("Unsupported OTA payload version.");
+                long manifest = System.Net.IPAddress.NetworkToHostOrder(input.ReadInt64());
+                uint signature = (uint)System.Net.IPAddress.NetworkToHostOrder(input.ReadInt32());
+                if (manifest <= 0 || manifest > payload.Length - headerSize - signature)
+                    throw new InvalidDataException("Invalid OTA manifest or metadata signature length.");
+                if (input.BaseStream.ReadByte() < 0) throw new InvalidDataException("Missing OTA manifest.");
+            }
+        }
+
         internal static List<KeyValuePair<string, string>> InspectOta(string path)
         {
             var data = new List<KeyValuePair<string, string>>();
             using (var zip = System.IO.Compression.ZipFile.OpenRead(path))
             {
-                var payload = zip.GetEntry("payload.bin");
-                var script = zip.GetEntry("META-INF/com/google/android/update-binary");
-                var metadata = zip.GetEntry("META-INF/com/android/metadata");
+                var payload = UniqueEntry(zip, "payload.bin");
+                var script = UniqueEntry(zip, "META-INF/com/google/android/update-binary");
+                var metadata = UniqueEntry(zip, "META-INF/com/android/metadata");
                 if (payload != null)
                 {
-                    using (var stream = payload.Open())
-                        foreach (byte b in new byte[] { 67, 114, 65, 85 })
-                            if (stream.ReadByte() != b) throw new InvalidDataException("Invalid OTA payload header.");
+                    CheckOtaPayload(payload);
                     data.Add(new KeyValuePair<string, string>("Package", "A/B OTA"));
                 }
-                else if (script != null && script.Length > 0) data.Add(new KeyValuePair<string, string>("Package", "Recovery ZIP"));
+                else if (script != null && script.Length > 0)
+                {
+                    using (var stream = script.Open())
+                        if (stream.ReadByte() < 0) throw new InvalidDataException("Missing recovery updater.");
+                    data.Add(new KeyValuePair<string, string>("Package", "Recovery ZIP"));
+                }
                 else throw new InvalidDataException("No OTA payload or recovery updater found.");
                 if (metadata == null) return data;
                 if (metadata.Length > 65536) throw new InvalidDataException("OTA metadata is too large.");

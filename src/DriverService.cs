@@ -136,8 +136,8 @@ namespace OpenDFT
                     foreach (ManagementObject obj in searcher.Get())
                     {
                         string pnp = Convert.ToString(obj["PNPDeviceID"] ?? "");
-                        int err = 0;
-                        try { err = Convert.ToInt32(obj["ConfigManagerErrorCode"] ?? 0); } catch { }
+                        int err;
+                        if (!int.TryParse(Convert.ToString(obj["ConfigManagerErrorCode"]), out err)) err = -1;
                         if (err != 0 || pnp.IndexOf("USB\\", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             items.Add(new UsbPnpAuditItem
@@ -150,8 +150,9 @@ namespace OpenDFT
                     }
                 }
             }
-            catch
+            catch (ManagementException ex)
             {
+                throw new IOException("Windows driver scan failed: " + ex.Message, ex);
             }
             return items;
         }

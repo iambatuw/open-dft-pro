@@ -7,6 +7,7 @@ using System.Linq;
 using System.Management;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace OpenDFT
 {
@@ -65,7 +66,9 @@ namespace OpenDFT
             {
                 if (!string.IsNullOrWhiteSpace(dir))
                 {
-                    candidates.Add(Path.Combine(dir.Trim(), exeName));
+                    string path = dir.Trim().Trim('"');
+                    if (path.Length > 0 && path.IndexOfAny(Path.GetInvalidPathChars()) < 0)
+                        candidates.Add(Path.Combine(path, exeName));
                 }
             }
 
@@ -81,14 +84,23 @@ namespace OpenDFT
             return new TwrpEfs(serial, (args, timeout) => RunProcess(_adbPath, args, timeout), () => IsCancelled);
         }
 
-        private static string QuoteArg(string arg)
+        internal static string QuoteArg(string arg)
         {
             if (string.IsNullOrEmpty(arg)) return "\"\"";
             if (arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return arg;
-            return "\"" + arg.Replace("\"", "\\\"") + "\"";
+            // Windows consumes paired backslashes immediately before a quote.
+            var quoted = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (char c in arg)
+            {
+                if (c == '\\') { slashes++; continue; }
+                quoted.Append('\\', c == '"' ? slashes * 2 + 1 : slashes).Append(c);
+                slashes = 0;
+            }
+            return quoted.Append('\\', slashes * 2).Append('"').ToString();
         }
 
-        private ActionResult RunProcess(string exePath, IEnumerable<string> args, int timeoutMs = 20000)
+        private ActionResult RunProcess(string exePath, IEnumerable<string> args, int timeoutMs = 20000, Stream binaryOutput = null)
         {
             if (_cancelRequested) return new ActionResult { Success = false, ExitCode = -1, Error = "Operation cancelled by user." };
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
@@ -119,8 +131,6 @@ namespace OpenDFT
                 StandardErrorEncoding = Encoding.UTF8
             };
 
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
             Process running = null;
 
             try
@@ -128,37 +138,40 @@ namespace OpenDFT
                 using (var proc = new Process { StartInfo = psi })
                 {
                     running = proc;
-                    proc.OutputDataReceived += (s, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
-                    proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
                     proc.Start();
                     lock (_processGate) _activeProcess = proc;
                     if (_cancelRequested) { try { proc.Kill(); } catch { } }
-                    proc.BeginOutputReadLine();
-                    proc.BeginErrorReadLine();
+                    var stdout = binaryOutput == null ? proc.StandardOutput.ReadToEndAsync() : null;
+                    Task readOutput = stdout == null ? proc.StandardOutput.BaseStream.CopyToAsync(binaryOutput) : stdout;
+                    var stderr = proc.StandardError.ReadToEndAsync();
 
                     if (!proc.WaitForExit(timeoutMs))
                     {
                         try { proc.Kill(); } catch { }
+                        proc.WaitForExit(1500);
                         return new ActionResult
                         {
                             Success = false,
                             ExitCode = -1,
-                            Stdout = stdout.ToString(),
-                            Stderr = stderr.ToString(),
                             Error = "İşlem zaman aşımına uğradı (" + (timeoutMs / 1000) + "s)."
                         };
                     }
 
-                    proc.WaitForExit();
                     if (_cancelRequested)
                         return new ActionResult { Success = false, ExitCode = -1, Error = "Operation cancelled by user." };
+                    // An inherited pipe can stay open after the tool itself exits.
+                    if (!Task.WhenAll(readOutput, stderr).Wait(5000))
+                        return new ActionResult { ExitCode = -1, Error = "Timed out reading the tool response." };
+                    string output = stdout == null ? "" : stdout.Result.Trim();
+                    string errors = stderr.Result.Trim();
                     return new ActionResult
                     {
                         Success = proc.ExitCode == 0,
                         ExitCode = proc.ExitCode,
-                        Stdout = stdout.ToString().Trim(),
-                        Stderr = stderr.ToString().Trim(),
-                        Error = proc.ExitCode == 0 ? null : stderr.ToString().Trim()
+                        Stdout = output,
+                        Stderr = errors,
+                        Error = proc.ExitCode == 0 ? null : errors.Length > 0 ? errors :
+                            output.Length > 0 ? output : "Tool exited with code " + proc.ExitCode + "."
                     };
                 }
             }
@@ -219,6 +232,15 @@ namespace OpenDFT
             var res = RunProcess(_fastbootPath, new[] { "devices" }, 8000);
             if (!res.Success) throw new IOException("Fastboot device scan failed: " + (res.Error ?? res.Stderr ?? "Unknown error"));
             return OutputParsers.ParseFastbootDevices(res.Stdout);
+        }
+
+        internal static bool IsUniqueDiagTarget(IEnumerable<ComPortInfo> devices, ComPortInfo selected)
+        {
+            if (!DiagPortProbe.IsCandidate(selected) || string.IsNullOrWhiteSpace(selected.PnpDeviceId)) return false;
+            var matches = devices.Where(port => string.Equals(port.ComPort, selected.ComPort,
+                StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            return matches.Count == 1 && DiagPortProbe.IsCandidate(matches[0]) &&
+                matches[0].PnpDeviceId == selected.PnpDeviceId;
         }
 
         public List<ComPortInfo> ListComPorts()
@@ -524,8 +546,8 @@ namespace OpenDFT
             Func<string, List<PackageInfo>> query = flag =>
             {
                 var res = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "list", "packages", "--user", "0", flag }, 12000);
-                if (!res.Success || Regex.IsMatch(res.Stdout ?? "", @"(?im)^\s*(Error:|Exception|SecurityException)"))
-                    throw new IOException(res.Error ?? "Android package query failed.");
+                if (!ValidUserPackageList(res, true))
+                    throw new IOException(DescribeFailure(res, "Android package query failed."));
                 return OutputParsers.ParsePackageList(res.Stdout, flag == "-s", flag == "-d");
             };
             var list = query("-3");
@@ -542,8 +564,9 @@ namespace OpenDFT
             {
                 using (var archive = ZipFile.OpenRead(path))
                 {
-                    var manifest = archive.GetEntry("AndroidManifest.xml");
-                    return manifest != null && manifest.Length > 0;
+                    var manifest = OutputParsers.UniqueEntry(archive, "AndroidManifest.xml");
+                    if (manifest == null || manifest.Length == 0) return false;
+                    using (var stream = manifest.Open()) return stream.ReadByte() >= 0;
                 }
             }
             catch (InvalidDataException) { return false; }
@@ -554,50 +577,55 @@ namespace OpenDFT
         {
             string s = SafetyGuard.SanitizeSerial(serial);
             string pkg = SafetyGuard.ValidatePackageName(packageName);
-            var pathRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", pkg }, 8000);
-            if (!pathRes.Success || string.IsNullOrWhiteSpace(pathRes.Stdout))
+            var paths = RunProcess(_adbPath, new[] { "-s", s, "shell", "pm", "path", "--user", "0", pkg }, 8000);
+            if (!paths.Success || !string.IsNullOrWhiteSpace(paths.Stderr))
+                return new ActionResult { Error = DescribeFailure(paths, "Cannot read APK paths for " + pkg) };
+            return SaveApkSet(pkg, paths.Stdout, outputFolder,
+                (remote, local) => RunProcess(_adbPath, new[] { "-s", s, "pull", remote, local }, 300000),
+                () => IsCancelled);
+        }
+
+        internal static ActionResult SaveApkSet(string packageName, string output, string folder,
+            Func<string, string, ActionResult> pull, Func<bool> cancelled)
+        {
+            string pkg = SafetyGuard.ValidatePackageName(packageName);
+            var rows = (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (rows.Length == 0 || rows.Any(r => !r.StartsWith("package:/", StringComparison.Ordinal) ||
+                !r.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) || r.Any(char.IsControl)) ||
+                rows.Distinct(StringComparer.Ordinal).Count() != rows.Length)
+                return new ActionResult { Error = "Incomplete or ambiguous APK path list for " + pkg };
+            string target = Path.Combine(folder, pkg);
+            if (Directory.Exists(target) || File.Exists(target))
+                return new ActionResult { Error = "APK backup already exists." };
+
+            // Publish the folder only after every split has arrived and passed inspection.
+            string stage = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N") + ".partial")).FullName;
+            var names = new List<string>();
+            try
             {
-                return new ActionResult { Success = false, Error = "Paket yolu bulunamadı: " + pkg };
-            }
-
-            var remotePaths = pathRes.Stdout
-                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Where(l => l.StartsWith("package:/", StringComparison.Ordinal))
-                .Select(l => l.Trim().Substring("package:".Length))
-                .Where(l => l.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            if (remotePaths.Count == 0)
-                return new ActionResult { Success = false, Error = "APK dosyası bulunamadı." };
-
-            string packageFolder = Directory.CreateDirectory(Path.Combine(outputFolder, pkg)).FullName;
-            var saved = new List<string>();
-            int idx = 0;
-            foreach (var rp in remotePaths)
-            {
-                string fileName = remotePaths.Count == 1 ? pkg + ".apk" : pkg + "_split_" + idx + ".apk";
-                string dst = Path.Combine(packageFolder, fileName);
-                string partial = dst + ".partial";
-                if (File.Exists(dst) || File.Exists(partial))
-                    return new ActionResult { Success = false, Error = "APK backup already exists." };
-                try
+                for (int i = 0; i < rows.Length; i++)
                 {
-                    var pullRes = RunProcess(_adbPath, new[] { "-s", s, "pull", rp, partial }, 300000);
-                    if (!pullRes.Success) return pullRes;
-                    if (!HasApkManifest(partial))
-                        return new ActionResult { Success = false, Error = "Missing or invalid APK archive: " + fileName };
-                    File.Move(partial, dst);
+                    if (cancelled()) throw new OperationCanceledException();
+                    string name = pkg + (rows.Length == 1 ? "" : "_split_" + i) + ".apk";
+                    names.Add(name);
+                    string local = Path.Combine(stage, name);
+                    var result = pull(rows[i].Substring("package:".Length), local);
+                    if (!result.Success) return result;
+                    if (!HasApkManifest(local))
+                        return new ActionResult { Error = "Missing or invalid APK archive: " + name };
                 }
-                finally { if (File.Exists(partial)) File.Delete(partial); }
-                saved.Add(dst);
-                idx++;
+                if (cancelled()) throw new OperationCanceledException();
+                Directory.Move(stage, target);
+                return new ActionResult { Success = true, Stdout = string.Join("\n", names.Select(name => Path.Combine(target, name))) };
             }
-
-            return new ActionResult
+            finally
             {
-                Success = true,
-                Stdout = string.Join("\n", saved)
-            };
+                if (Directory.Exists(stage))
+                {
+                    foreach (string name in names) File.Delete(Path.Combine(stage, name));
+                    Directory.Delete(stage);
+                }
+            }
         }
 
         internal static string ActiveBootSlot(Dictionary<string, string> props)
@@ -715,7 +743,7 @@ namespace OpenDFT
             var logs = new List<string>();
             var activeList = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
             var disabledList = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
-            if (!ValidUserPackageList(activeList) || disabledList == null || !disabledList.Success)
+            if (!ValidUserPackageList(activeList) || !ValidUserPackageList(disabledList, true))
                 throw new IOException("Cannot verify the current Xiaomi updater state.");
             if (PackageListContains(disabledList.Stdout, pkg))
             {
@@ -726,22 +754,23 @@ namespace OpenDFT
             bool activeForUser0 = PackageListContains(activeList.Stdout, pkg);
             if (!activeForUser0)
             {
-                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });
-                if (allUsers != null && allUsers.Success && PackageListContains(allUsers.Stdout, pkg))
+                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u", "--user", "0" });
+                if (ValidUserPackageList(allUsers) && PackageListContains(allUsers.Stdout, pkg))
                 {
                     logs.Add(pkg + " -> already uninstalled for user 0");
                     return logs;
                 }
-                var found = runAdb(new[] { "shell", "pm", "path", pkg });
-                if (found == null || !found.Success || !(found.Stdout ?? "").Contains("package:"))
+                var found = runAdb(new[] { "shell", "pm", "path", "--user", "0", pkg });
+                if (!PackageCommandSucceeded(found) || !(found.Stdout ?? "").StartsWith("package:/", StringComparison.Ordinal))
                     throw new IOException("Xiaomi updater package " + pkg + " was not found on this device.");
             }
 
             var res = runAdb(new[] { "shell", "pm", "disable-user", "--user", "0", pkg });
             if (res != null && res.Success)
             {
+                if (!PackageCommandSucceeded(res)) throw new IOException("Updater command returned an error. No uninstall attempted.");
                 var check = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
-                if (check != null && check.Success && PackageListContains(check.Stdout, pkg))
+                if (ValidUserPackageList(check) && PackageListContains(check.Stdout, pkg))
                 {
                     logs.Add(pkg + " -> disabled for user 0 (verified)");
                     return logs;
@@ -755,8 +784,7 @@ namespace OpenDFT
                     (text ?? "").IndexOf("SecurityException", StringComparison.OrdinalIgnoreCase) >= 0))
                 throw new IOException("Updater state unknown. No uninstall attempted. " + disableErr);
             var unRes = runAdb(new[] { "shell", "pm", "uninstall", "-k", "--user", "0", pkg });
-            bool unOk = unRes != null && unRes.Success && (unRes.Stdout ?? "").IndexOf("Failure", StringComparison.OrdinalIgnoreCase) < 0;
-            if (!unOk)
+            if (!PackageCommandSucceeded(unRes))
             {
                 string unErr = unRes == null ? "null result" : (!string.IsNullOrEmpty(unRes.Error) ? unRes.Error : (!string.IsNullOrEmpty(unRes.Stderr) ? unRes.Stderr : unRes.Stdout));
                 throw new IOException("Updater disable (" + disableErr + ") and user-0 uninstall (" + unErr + ") both failed.");
@@ -770,10 +798,44 @@ namespace OpenDFT
             return logs;
         }
 
-        private static bool ValidUserPackageList(ActionResult result)
+        private static string DescribeFailure(ActionResult result, string fallback)
         {
-            return result != null && result.Success && (result.Stdout ?? "").Split(new[] { '\r', '\n' })
-                .Any(line => line.Trim().StartsWith("package:", StringComparison.Ordinal) && line.Trim().Length > 8);
+            if (result == null) return fallback;
+            return new[] { result.Error, result.Stderr, result.Stdout }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? fallback;
+        }
+
+        private static bool ValidUserPackageList(ActionResult result, bool allowEmpty = false)
+        {
+            if (result == null || !result.Success || result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error) ||
+                !string.IsNullOrWhiteSpace(result.Stderr) || result.Stdout == null) return false;
+            var lines = result.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            return (allowEmpty || lines.Length > 0) &&
+                lines.All(line => Regex.IsMatch(line.Trim(), @"\Apackage:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*\z"));
+        }
+
+        private static bool PackageCommandSucceeded(ActionResult command)
+        {
+            return command != null && command.Success && command.ExitCode == 0 && string.IsNullOrWhiteSpace(command.Error) &&
+                OutputParsers.CommandError(command.Stdout + "\n" + command.Stderr) == null;
+        }
+
+        internal static ActionResult VerifyPackageChange(string action, string packageName, ActionResult command,
+            Func<string[], ActionResult> query)
+        {
+            bool removed = action == "adb_uninstall_user0";
+            if (!removed && action != "adb_disable_package" && action != "adb_enable_package")
+                throw new ArgumentException("Unexpected package action.");
+            string pkg = SafetyGuard.ValidatePackageName(packageName);
+            if (!PackageCommandSucceeded(command))
+                return new ActionResult { Error = DescribeFailure(command, "Android package operation failed."), ExitCode = -1 };
+
+            // A failed query must never count as proof that an app has been removed.
+            var result = removed ? query(new[] { "shell", "pm", "list", "packages", "--user", "0" }) :
+                query(new[] { "shell", "pm", "list", "packages", action == "adb_enable_package" ? "-e" : "-d", "--user", "0" });
+            if (!ValidUserPackageList(result) || PackageListContains(result.Stdout, pkg) == removed)
+                return new ActionResult { Error = "Could not verify the new state of " + pkg + " for user 0. Reload the package list.", ExitCode = -1 };
+            string state = removed ? "removed" : action == "adb_enable_package" ? "enabled" : "disabled";
+            return new ActionResult { Success = true, Stdout = pkg + " " + state + " for user 0 (verified)." };
         }
 
         public static bool PackageListContains(string output, string packageName)
@@ -804,15 +866,15 @@ namespace OpenDFT
             bool activeForUser0 = PackageListContains(activeList.Stdout, pkg);
             if (!activeForUser0)
             {
-                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u" });
-                if (allUsers == null || !allUsers.Success || !PackageListContains(allUsers.Stdout, pkg))
+                var allUsers = runAdb(new[] { "shell", "pm", "list", "packages", "-u", "--user", "0" });
+                if (!ValidUserPackageList(allUsers) || !PackageListContains(allUsers.Stdout, pkg))
                 {
-                    var found = runAdb(new[] { "shell", "pm", "path", pkg });
-                    if (found == null || !found.Success || !(found.Stdout ?? "").Contains("package:"))
+                    var found = runAdb(new[] { "shell", "pm", "path", "--user", "0", pkg });
+                    if (!PackageCommandSucceeded(found) || !(found.Stdout ?? "").StartsWith("package:/", StringComparison.Ordinal))
                         throw new IOException("Xiaomi updater package " + pkg + " was not found on this device.");
                 }
-                var inst = runAdb(new[] { "shell", "cmd", "package", "install-existing", pkg });
-                if (inst == null || !inst.Success || (inst.Stdout ?? "").IndexOf("Failure", StringComparison.OrdinalIgnoreCase) >= 0)
+                var inst = runAdb(new[] { "shell", "cmd", "package", "install-existing", "--user", "0", pkg });
+                if (!PackageCommandSucceeded(inst))
                 {
                     string err = inst == null ? "null result" : (!string.IsNullOrEmpty(inst.Error) ? inst.Error : (!string.IsNullOrEmpty(inst.Stderr) ? inst.Stderr : inst.Stdout));
                     throw new IOException("Updater install-existing failed: " + err);
@@ -820,38 +882,40 @@ namespace OpenDFT
             }
 
             var res = runAdb(new[] { "shell", "pm", "enable", "--user", "0", pkg });
-            if (res == null || !res.Success)
+            if (!PackageCommandSucceeded(res))
             {
                 string err = res == null ? "null result" : (!string.IsNullOrEmpty(res.Error) ? res.Error : (!string.IsNullOrEmpty(res.Stderr) ? res.Stderr : res.Stdout));
                 throw new IOException("Updater restore failed: " + err);
             }
             var checkDis = runAdb(new[] { "shell", "pm", "list", "packages", "-d", "--user", "0" });
             var checkAct = runAdb(new[] { "shell", "pm", "list", "packages", "--user", "0" });
-            if (checkDis == null || !checkDis.Success || PackageListContains(checkDis.Stdout, pkg) ||
-                checkAct == null || !checkAct.Success || !PackageListContains(checkAct.Stdout, pkg))
+            if (!ValidUserPackageList(checkDis, true) || PackageListContains(checkDis.Stdout, pkg) ||
+                !ValidUserPackageList(checkAct) || !PackageListContains(checkAct.Stdout, pkg))
                 throw new IOException("Updater enable command ran, but enabled state could not be verified.");
             return new List<string> { pkg + " -> enabled for user 0 (verified)" };
         }
 
+        internal List<string> ReadTelephonySummary(string serial)
+        {
+            const string command = "dumpsys telephony.registry | grep -E '^[[:space:]]*(Phone Id[[:space:]]*=|mServiceState=|mDataConnectionState=)'";
+            var result = ReadRawShellDiagnostic(serial, command, 8000);
+            ThrowIfCancelled();
+            if (!result.Success || result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Stderr))
+                return new List<string>();
+            return OutputParsers.ParseTelephonyRegistry(result.Stdout);
+        }
+
         public string RefreshRadioDiagnostics(string serial)
         {
-            string s = SafetyGuard.SanitizeSerial(serial);
-            var info = ReadDeviceDetailedInfo(s);
-            var telRes = RunProcess(_adbPath, new[] { "-s", s, "shell", "dumpsys telephony.registry | grep -E 'mServiceState=|mDataConnectionState='" }, 8000);
-            var parsedTel = OutputParsers.ParseTelephonyRegistry(telRes.Stdout);
-
-            var sb = new StringBuilder();
-            sb.AppendLine("IMEI 1           : " + info.Imei1ReadOnly);
-            sb.AppendLine("IMEI 2           : " + info.Imei2ReadOnly);
-            sb.AppendLine("Baseband         : " + info.Baseband);
-            sb.AppendLine("SIM State        : " + info.SimState);
-            sb.AppendLine("Operator         : " + (string.IsNullOrEmpty(info.OperatorName) ? "-" : info.OperatorName));
-            foreach (var line in parsedTel)
-            {
-                sb.AppendLine(line);
-            }
-            ThrowIfCancelled();
-            return sb.ToString().TrimEnd();
+            var info = ReadDeviceDetailedInfo(serial);
+            var report = new StringBuilder();
+            report.AppendLine("IMEI 1: " + info.Imei1ReadOnly);
+            report.AppendLine("IMEI 2: " + info.Imei2ReadOnly);
+            report.AppendLine("Baseband: " + info.Baseband);
+            report.AppendLine("SIM State: " + info.SimState);
+            report.AppendLine("Operator: " + (string.IsNullOrEmpty(info.OperatorName) ? "-" : info.OperatorName));
+            foreach (string line in ReadTelephonySummary(serial)) report.AppendLine(line);
+            return report.ToString().TrimEnd();
         }
 
         public List<string> InspectOdinTarHeaders(string tarPath)
@@ -916,6 +980,17 @@ namespace OpenDFT
             string exe = req.Mode == ActionTargetMode.Fastboot ? _fastbootPath : _adbPath;
             int timeout = req.ActionId == "adb_sideload_zip" ? 300000 : 60000;
             var result = RunProcess(exe, preview.Args, timeout);
+            if (!result.Success) return result;
+            string rejection = OutputParsers.CommandError(result.Stdout + "\n" + result.Stderr);
+            if (rejection != null)
+            {
+                result.Success = false;
+                result.Error = rejection;
+                return result;
+            }
+            if (req.ActionId == "adb_disable_package" || req.ActionId == "adb_enable_package" || req.ActionId == "adb_uninstall_user0")
+                return VerifyPackageChange(req.ActionId, req.PackageName, result,
+                    args => RunProcess(exe, new[] { "-s", preview.Args[1] }.Concat(args), 12000));
             if (req.ActionId == "fastboot_boot_image" && result.Success && !TempBootAccepted(result))
             {
                 result.Success = false;
@@ -927,12 +1002,46 @@ namespace OpenDFT
         public ActionResult CaptureScreenshot(string serial, string localSavePath)
         {
             string s = SafetyGuard.SanitizeSerial(serial);
-            string remoteTmp = "/sdcard/opendft_" + Guid.NewGuid().ToString("N") + ".png";
-            var r1 = RunProcess(_adbPath, new[] { "-s", s, "shell", "screencap", "-p", remoteTmp }, 10000);
-            if (!r1.Success) return r1;
+            string target = Path.GetFullPath(localSavePath);
+            string partial = Path.Combine(Path.GetDirectoryName(target), Guid.NewGuid().ToString("N") + ".partial");
+            try
+            {
+                ActionResult capture;
+                using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    capture = RunProcess(_adbPath, new[] { "-s", s, "exec-out", "screencap", "-p" }, 25000, file);
+                    if (!capture.Success) return capture;
+                    if (!HasPngEnvelope(file))
+                        return new ActionResult { ExitCode = -1, Error = "The device returned an incomplete PNG screenshot." };
+                }
+                ThrowIfCancelled();
+                if (File.Exists(target)) File.Replace(partial, target, null);
+                else File.Move(partial, target);
+                return capture;
+            }
+            finally { if (File.Exists(partial)) File.Delete(partial); }
+        }
 
-            try { return RunProcess(_adbPath, new[] { "-s", s, "pull", remoteTmp, localSavePath }, 15000); }
-            finally { RunProcess(_adbPath, new[] { "-s", s, "shell", "rm", "-f", remoteTmp }, 5000); }
+        private static bool HasPngEnvelope(Stream input)
+        {
+            if (input.Length < 57) return false;
+            input.Position = 0;
+            var reader = new BinaryReader(input);
+            if (!reader.ReadBytes(16).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82 }))
+                return false;
+            input.Position = 33;
+            bool hasData = false;
+            while (input.Length - input.Position >= 12)
+            {
+                long size = (uint)System.Net.IPAddress.NetworkToHostOrder(reader.ReadInt32());
+                string type = Encoding.ASCII.GetString(reader.ReadBytes(4));
+                if (size > input.Length - input.Position - 4) return false;
+                if (type == "IDAT" && size > 0) hasData = true;
+                if (type == "IEND") return hasData && size == 0 && input.Position + 4 == input.Length &&
+                    reader.ReadUInt32() == 0x826042AE;
+                input.Position += size + 4;
+            }
+            return false;
         }
     }
 }

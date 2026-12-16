@@ -1,6 +1,29 @@
-# OpenDFT işlem denetimi (2026-12-14)
+# OpenDFT işlem denetimi (2026-12-16)
 
 Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış alanları açıkça kaydeder. Uygulamanın derlenmesi veya örnek ayrıştırıcı testlerinin geçmesi, belirli bir telefondaki modem yazımını doğrulamaz.
+
+## 16 Aralık denetimi
+
+Windows'ta standart derlemede **404 test** geçti. Yerel Google USB r13 ZIP'iyle eklenen iki arşiv kontrolüyle **406 test** geçti. Telefon, gerçek ADB/Fastboot oturumu, modem, APK kurulumu ve Windows sürücü kurulumu kullanılmadı.
+
+| Denetim | Sonuç |
+| --- | --- |
+| WPF yerleşimi ve gezinme | 10 marka ve 39 alt sekmede tıklama olayları denendi. 49 görünümün her biri 780, 980 ve 1200 birim genişlikte ölçüldü. 147 yerleşim kontrolü geçti. |
+| Kontrol listesi | 223 düğme, 91 menü öğesi ve 386 radyo seçeneği görünümü kaydedildi. 700 satıra farklı ekranlarda tekrar eden kontroller de dahil. İki EFS silme düğmesi beş görünümde devre dışı. |
+| İşlem seçimi | 51 hizmet anahtarı eşleştirildi. 194 doğrudan tıklama ve 44 farklı hizmette 332 `Start` tıklaması cihaz yokken denendi. Meşgulken 350 `Start`, 17 düğme veya menü tıklaması sınandı. Ayrıca iki kurtarma görünümünde 20 seçenek ve toplam 38 dosya iptali denendi. Kapsamlar örtüşür. |
+| Komut önizlemeleri | 29 işlem için arayüzdeki çağrı ile `SafetyGuard` eşleştirildi. Eksik seri numarası, yanlış bağlantı türü ve gerekli dosyanın yokluğu denetlendi. |
+| Süreç ve kullanıcı arayüzü | Yerel test programı ADB ve Fastboot yanıtlarını taklit etti. 18 WPF senaryosunda günlük, ilerleme, STOP, sonraki işlem ve dosya sonuçları denetlendi. Üç ayrı senaryo boş başarı yanıtını ve sıfır çıkış koduyla bildirilen ADB/Fastboot hatalarını sınadı. |
+| Hedef değişimi | Liste sırası değiştiğinde geçerli hedef korundu. Bağlantı değiştiğinde önceki uygulama listesi, dosya seçimleri ve onaylar temizlendi. Aynı COM numarasını kullanan farklı aygıtlar reddedildi. |
+| `Repair [Diag]` | İki alanda hatalı, eksik ve yinelenen girişler ile onaysız tıklama engellendi. Simüle modemle yedekleme hatası, değişmiş kayıt, kesinti ve geri okuma uyuşmazlığı sınandı. Kontrol basamağı ve kullanıcı onayı fabrika kaydının hangi telefona ait olduğunu ispatlamaz. |
+
+### Kaynaklarla karşılaştırma
+
+- Şebeke özetinde [TelephonyRegistry](https://github.com/aosp-mirror/platform_frameworks_base/blob/main/services/core/java/com/android/server/TelephonyRegistry.java#L3775-L3794) ve [ServiceState](https://github.com/aosp-mirror/platform_frameworks_base/blob/main/telephony/java/android/telephony/ServiceState.java#L1124-L1159) alanları esas alındı. [LTE](https://github.com/aosp-mirror/platform_frameworks_base/blob/main/telephony/java/android/telephony/LteVopsSupportInfo.java#L45-L54) ve [NR](https://github.com/aosp-mirror/platform_frameworks_base/blob/main/telephony/java/android/telephony/NrVopsSupportInfo.java#L37-L46) için VoPS değerleri ayrı yorumlanır. VoPS desteği aktif VoLTE görüşmesi anlamına gelmez.
+- [ADB paket yöneticisi](https://developer.android.com/tools/adb#pm) ile kullanıcı 0'a yapılan değişiklikler aynı hedefte tekrar sorgulanır. [Ekran görüntüsü](https://developer.android.com/tools/adb#screencap) ikili akışla geçici dosyaya alınır. PNG başlığı, parça sınırları ve bitişi kontrol edilir. Tüm piksel verisi veya tüm CRC'ler doğrulanmaz.
+- [Android OTA kayıt düzeni](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto#28) ve [başlık denetimi](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/payload_consumer/payload_metadata.cc#85) ile karşılaştırıldı. A/B v2 başlığı ve boyut sınırları sınandı. Paket imzası, manifest içeriği ve cihaz uyumluluğu ayrıca doğrulanmalıdır.
+- Yeniden başlatma seçenekleri [ADB komutları](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md#198) ve [Fastboot hedefleri](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/task.cpp#90) ile karşılaştırıldı. Üreticiye özgü modların belirli bir cihazda çalıştığı doğrulanmadı.
+
+## Özelliklere göre kapsam
 
 | Görünüm / işlem | Mevcut uygulama | Canlı cihazla doğrulama |
 | --- | --- | --- |
@@ -22,7 +45,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 | `NVDATA EXT4` | [TWRP ADB dosya akışındaki](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/adbbu/twrpback.cpp#L274-L385) sıkıştırılmamış TAR kayıtları bellekte bloklar halinde okunur. [Bölüm araması](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/partitionmanager.cpp#L862-L874) [ilk dizini kullandığı için](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/twrp-functions.cpp#L432-L445) yalnızca bağımsız ve yedeklemeye açık `/nvdata` kabul edilir. | Simüle edilmiş ADB ile diskteki test dosyası geri yüklenip yeniden okundu. İçeriği değiştirmeyen başarılı yanıt, farklı cihaz, yanlış bağlama, bozuk arşiv ve desteklenmeyen TAR kayıtları reddedildi. Fiziksel cihaz veya SIM kimliği testi yapılmadı. |
 | `NVRAM + NVDATA` | [TWRP yedekleme akışında](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/partitionmanager.cpp) iki ayrı bölüm aranır. NVDATA dosya yedeği veya ham imaj olabilir. Birleşik arşiv her iki bölüm tanımına ve cihaza bağlıdır. Tekil yedeklerin biçimi korunur. | Simülasyonda tek yedekleme isteği, tek geri yükleme, eksik ve yinelenen imajlar, cihaz uyuşmazlığı, aynı blok aygıtı, ikinci imajın boyut farkı ve kısmi yazma denendi. Karma EXT4 ve ham imaj arşivi ayrıştırıldı. Fiziksel cihazda doğrulanmadı. |
 | `Wipe EFS` / `Wipe EFS(adb) New` | Devre dışı. [TWRP komut işleyicisinde](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/openrecoveryscript.cpp) genel bir EFS sıfırlama işlemi yok. | Bölüm silme denenmedi. |
-| `Backup Mass App` | Birden fazla uygulamanın APK dosyalarını ayrı klasörlere kaydeder. | Çoklu seçim ve manifest denetimi yerel olarak test edildi. Fiziksel cihaz testi gerekli. |
+| `Backup Mass App` | Uygulamanın ana ve ek APK dosyalarını ayrı bir geçici klasörde toplar. Tüm dosyalar denetimden geçince uygulama klasörü yayımlanır. | Çoklu seçim, bozuk ikinci dosya, iptal ve eski yedeği koruma yerel olarak test edildi. Fiziksel cihaz testi gerekli. |
 | `Repair [Diag]` | Eski NV 550 ve SIM 1/2 indeksli NV 550 için ayrı girdi ve yedek; yazma yanıtı ve geri okuma karşılaştırması. | Fiziksel modem, SIM eşlemesi ve yeniden başlatma sonrası kalıcılık doğrulanmadı. |
 | `Install Drivers` | Yerel INF/ZIP içinden Windows `pnputil` ile kurulum, USB aygıt hatası taraması | Gerçek UAC/sürücü yükleme canlı sistemde denenmedi. |
 | Xiaomi `Fastboot Flash` | Firmware dosyalarını listeler; tek `.img` mevcut bölüm korumasından ve onaydan geçerse flash eder | Çoklu dosyalı fabrika ROM yürütücüsü değildir |
@@ -71,7 +94,7 @@ OpenDFT'de iki ölçüm aynı açılışa aitse, cihaz bilgileri farklıysa veya
 - [Android boot mimarisi](https://source.android.com/docs/core/architecture/partitions/generic-boot) ilk çıkış sürümüne ve donanıma göre değişebilir. Mevcut Android sürümünden bölüm düzeni türetilmez. Çekirdek, slot ve bölüm görünürlüğü ayrı raporlanır. Bu kontrollerin hiçbiri kalıcı veya geçici kilit açma işlemi yapmaz.
 - [Android boot imaj başlığı](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) v0–v4 için temel sınırlar kontrol edilir. Sentetik v2 ve v4 örnekleriyle denendi. Başlık denetimi üretici imzası veya cihaz uyumluluğu denetimi sağlamaz.
 
-## Çevrimdışı kontrol sonuçları
+## Önceki inceleme ve test kayıtları
 
 REA, OpenDFT derlemesinde 10 marka, ADB ve Fastboot hedefleri ile 1.380 metot gördü. Çözümlenemeyen metot sayısı sıfırdı. Statik envanterin kapsamı araç tarafından kısmi olarak bildirildi. REA'nın dosya özeti yerel EXE'nin SHA-256 değeriyle eşleşti.
 
@@ -83,11 +106,8 @@ REA çağrı kayıtlarında hem `TempBootStatus` hem de `ExecuteSafeAction` ayn�
 | OpenDFT | `inspect-managed-members` | MainWindow, TwrpEfs, DiagImeiRepair, DiagPortProbe, NvBackupService, DeviceService ve DriverService için üye taraması tamamlandı. Seçilen yedi sınıfta 387 metot kaydı bulundu. Bu bulgu telefon testi yerine geçmez. |
 | Yedek bütünlüğü | Sentetik TWRP arşivleri ve ADB yanıtları | Yedek alırken cihaz değiştiğinde arşiv yayımlanmadı. Eksik, bozuk veya aşırı büyük kayıt ve değiştirilmiş arşiv reddedildi. Doğrulama sırasında durdurma sınandı. |
 
-- Aynı derleme üç kez sınandı. Her turda 249 test geçti. Gerçek sürücü kurulumu, APK kurulumu veya telefon işlemi yapılmadı.
 - [ADB hedef seçimi](https://developer.android.com/tools/adb) için bağlantı sırası, aynı seri numarasıyla gelen yeni bağlantı ve birden çok aynı seri numarası denendi. Fastboot ve USB seçimlerinde bağlantı kaybı ve port sırası değişimi de sınandı. Başka bir cihaz otomatik seçilmedi.
 - Sürücü ZIP testleri mevcut klasörü koruma, yinelenen dosya, işlem iptali ve dizin dışına çıkmayı kapsar. [PnPUtil dönüş kodlarına](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-return-values) göre 259 kurulum başarısı sayılmaz. UAC iptali ve hata sonuçları da başarıdan ayrılır.
-- WPF denetimi 49 görünümü 780, 980 ve 1200 birim genişlikte ölçtü. 147 yerleşim kontrolü ve 45 çevrimdışı düğme testi geçti.
-- CSV'deki 674 satır, tekrarlanan kontrolleri de sayar. 213 düğme ve 89 menü girdisinde tıklama bağlantısı bulundu. 362 radyo seçeneğinden 328'i 42 işlem anahtarıyla eşleşti. 34'ü mod veya başka ayar seçimleriydi. Beş görünümde tekrarlanan iki Wipe EFS düğmesi devre dışıydı.
 - ADB ve Fastboot hata satırlarının cihaz sayılması ve yanlış bağlantı türüyle işlem başlatılması için regresyon testleri eklendi. APK kurulumu açık başarı yanıtı gerektirir. Cihaz özellikleri yedeği benzersiz bir klasöre kaydedilir ve kişisel bilgiler içerebilir.
 - Unisoc için [PacTool](https://github.com/ofsgit/PacTool) ve [PAC ayrıştırıcısı](https://github.com/pentestpartners/firmwareparsers/blob/main/unisoc_pac_parser.py) ile karşılaştırılan düzende dosya boyutu, kayıt sınırları ve iki CRC denetlenir. Testler sentetik paketlerle yapıldı.
 - Samsung için [TAR.MD5 biçimi](https://fileinfo.com/extension/tar.md5) ve [paket oluşturma örneği](https://github.com/minhmc2007/Samsung-Firmware-Maker) incelendi. TAR başlıkları, dosya sınırları, bitiş blokları ve varsa desteklenen MD5 eki denetlenir. Windows tar ile oluşturulan bir arşiv, MD5 ekiyle ve eksiz olarak ayrıca okundu. Üretici imzası, gerçek cihaz uyumu ve tüm paket türleri doğrulanmadı.

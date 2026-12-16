@@ -3,9 +3,34 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
 $exe = Join-Path $PSScriptRoot '..\release\OpenDFT.exe'
 $null = [Reflection.Assembly]::LoadFrom((Resolve-Path $exe).Path)
-$window = [OpenDFT.MainWindow]::new()
-$type = $window.GetType()
+$type = [OpenDFT.MainWindow]
 $flags = [Reflection.BindingFlags]'Instance,NonPublic'
+$script:pickPath = $null
+$script:pickCount = 0
+$script:pickedFilter = ''
+$script:beforePick = $null
+$picker = [Func[Microsoft.Win32.FileDialog,bool]] {
+    param($dialog)
+    $script:pickCount++
+    $script:pickedFilter = $dialog.Filter
+    if ($script:beforePick) { & $script:beforePick }
+    if (!$script:pickPath) { return $false }
+    $dialog.FileName = $script:pickPath
+    return $true
+}
+$external = [Action[string,bool]] {
+    param($target, $create)
+    $script:lastExternal = $target
+    $script:createExternalFolder = $create
+}
+$constructor = $type.GetConstructor($flags,$null,[type[]]@($picker.GetType(),$external.GetType()),$null)
+$window = $constructor.Invoke(@($picker,$external))
+$externalTargets = @{
+    'Open Backups' = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'OpenDFT\Backups')
+    'Open Drivers Folder' = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenDFT\Drivers')
+    'Official Google USB Driver Page' = 'https://developer.android.com/studio/run/win-usb'
+    'Open Device Manager (devmgmt.msc)' = (Join-Path ([Environment]::SystemDirectory) 'devmgmt.msc')
+}
 $tabs = $type.GetMethod('GetSubTabsForBrand', [Reflection.BindingFlags]'Static,NonPublic')
 $count = 0
 $views = 0
@@ -16,65 +41,30 @@ $dispatch = $dispatch.Substring($dispatch.IndexOf('private async Task ExecuteSel
 $dispatch = $dispatch.Substring(0,$dispatch.IndexOf('private static Border CreateReadonlyRowBox'))
 $handlers = [regex]::Matches($dispatch,'case "([a-z0-9_]+)":') | ForEach-Object { $_.Groups[1].Value }
 $seen = [Collections.Generic.HashSet[string]]::new()
+$routed = [Collections.Generic.HashSet[string]]::new()
+$serviceChecks = 0
+$busyChecks = 0
+$directChecks = 0
+$busyDirectChecks = 0
+$assistantChecks = 0
+$localButtons = @{}
+$log = $type.GetField('_logBox',$flags).GetValue($window).Document
+$busy = $type.GetField('_isBusy',$flags)
+$startButtons = [Collections.Generic.List[object]]::new()
+$visibleOps = [Collections.Generic.List[string]]::new()
 
-# Read the application's logical controls and click handlers without invoking them.
-function Test-ApplicationControls($element, [string]$view) {
-    if ($element -isnot [Windows.DependencyObject]) { return }
-    if ($element -is [Windows.Controls.Button] -or $element -is [Windows.Controls.MenuItem]) {
-        $menu = $element -is [Windows.Controls.MenuItem]
-        $event = if ($menu) { [Windows.Controls.MenuItem]::ClickEvent } else { [Windows.Controls.Button]::ClickEvent }
-        $name = [Windows.Automation.AutomationProperties]::GetName($element)
-        if (!$name) { $name = if ($menu) { $element.Header } else { $element.Content } }
-        if ($name -is [Windows.Controls.Panel]) {
-            $name = ($name.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] } | ForEach-Object { $_.Text }) -join ' '
-        }
-        if (!$name) { throw "Unnamed control in $view" }
-        $store = $events.GetValue($element)
-        $wired = $null -ne $store -and $store.GetRoutedEventHandlers($event).Length -gt 0
-        if (!$wired -and ($element.IsEnabled -or $name -notin 'Wipe EFS','Wipe EFS(adb) New')) {
-            throw "No Click handler for $view / $name"
-        }
-        $inventory.Add([pscustomobject]@{ View=$view; Control=if ($menu) {'Menu'} else {'Button'}; Label=$name; State=if ($wired) {'Wired'} else {'Unavailable'} })
-    }
-    if ($element -is [Windows.FrameworkElement] -and $element.ReadLocalValue([Windows.FrameworkElement]::ContextMenuProperty) -is [Windows.Controls.ContextMenu]) {
-        Test-ApplicationControls $element.ContextMenu $view
-    }
-    if ($element -is [Windows.Controls.RadioButton]) {
-        $key = $null
-        if ($element.GroupName -eq 'ServiceOp') {
-            $ops = $type.GetField('_radioOps',$flags).GetValue($window)
-            foreach ($kv in $ops.GetEnumerator()) { if ($kv.Value -eq $element) { $key = $kv.Key; break } }
-            if (!$key -or $key -notin $handlers) { throw "Missing radio dispatch in $view for $($element.Content)" }
-            $null = $seen.Add($key)
-        }
-        $inventory.Add([pscustomobject]@{ View=$view; Control='Radio'; Label=$element.Content; State=if ($key) { $key } else { 'Choice' } })
-    }
-    foreach ($child in [Windows.LogicalTreeHelper]::GetChildren($element)) {
-        if ($child -is [Windows.DependencyObject]) { Test-ApplicationControls $child $view }
-    }
-}
-
-function Test-WorkspaceLayout([string]$name, [bool]$render = $true) {
-    if ($render) { $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@()) }
-    $viewer = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child
-    Test-ApplicationControls $viewer.Content $name
-    $script:views++
-    foreach ($width in 1200,780,980) {
-        $root = $window.Content
-        $root.Measure([Windows.Size]::new($width,560))
-        $root.Arrange([Windows.Rect]::new(0,0,$width,560))
-        $root.UpdateLayout()
-        if ($null -eq $viewer.Content -or $viewer.ActualWidth -lt 1) { throw "Missing view: $name" }
-        if ($viewer.HorizontalScrollBarVisibility -eq 'Disabled' -and $viewer.Content.ActualWidth -gt $viewer.ViewportWidth + 1) {
-            throw "Overflow: $name at $width"
-        }
-        $script:count++
-    }
-}
+. (Join-Path $PSScriptRoot 'WorkspaceControls.ps1')
 
 try {
+    Test-GuardedActions
     Test-ApplicationControls $window.Content.Children[0] 'Top menu'
     Test-ApplicationControls $window.Content.Children[1].Children[0] 'Connection panel'
+    foreach ($tool in 'Apk Manager','Partition / Slot') {
+        $event = if ($tool -eq 'Apk Manager') { [Windows.Controls.Button]::ClickEvent } else { [Windows.Controls.MenuItem]::ClickEvent }
+        $localButtons[$tool].RaiseEvent([Windows.RoutedEventArgs]::new($event))
+        if ($type.GetField('_activeNestedTab',$flags).GetValue($window) -ne $tool) { throw "Broken shortcut to $tool" }
+        ($inventory | Where-Object { $_.View -eq 'Top menu' -and $_.Label -eq $tool }).Test = 'Navigation'
+    }
     foreach ($brand in [Enum]::GetValues([OpenDFT.BrandTab])) {
         $type.GetField('_activeBrand',$flags).SetValue($window,$brand)
         $type.GetMethod('UpdateBrandTabStyles',$flags).Invoke($window,@())
@@ -127,14 +117,43 @@ try {
     }
     $unused = $handlers | Where-Object { !$seen.Contains($_) }
     if ($unused) { throw "No UI path to radio operations: $unused" }
+    $unchecked = @($inventory | Where-Object Test -eq 'Handler only')
+    if ($unchecked.Count) { throw "Unhandled test cases for buttons: $($unchecked.Label -join ', ')" }
     $edl = @($inventory | Where-Object View -eq 'Huawei / Service EDL')
     $unisoc = @($inventory | Where-Object View -eq 'Unisoc / DIAG Tools')
     if ('Scan Qualcomm EDL (9008)' -notin $edl.Label) { throw 'Missing Huawei EDL scanner' }
     if ('Scan Unisoc USB' -notin $unisoc.Label -or $unisoc.Label -like 'Enable Diag*') { throw 'Incorrect Unisoc tools' }
     $csvOptions = @{}
     if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
-    $inventory | Export-Csv -Path (Join-Path $PSScriptRoot '..\release\OpenDFT-feature-audit.csv') -Encoding UTF8 @csvOptions
     Write-Output "Audited $views views, $($inventory.Count) control appearances, $($seen.Count) radio actions."
+    Write-Output "Checked $directChecks direct no-device clicks, $busyChecks busy Start clicks and $serviceChecks no-device Start clicks across $($routed.Count) distinct actions."
+    Write-Output "Checked $busyDirectChecks busy menu/button clicks, $assistantChecks recovery choices and $pickCount file dialog cancellations."
+    function Invoke-NavigationTab($control) {
+        $press = [Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
+        $press.RoutedEvent = [Windows.UIElement]::MouseLeftButtonDownEvent
+        $control.RaiseEvent($press)
+        if (!$press.Handled) { throw 'Tab has no active navigation handler' }
+    }
+    $brandButtons = $type.GetField('_brandTabBorders',$flags).GetValue($window)
+    $subButtons = $type.GetField('_subTabStrip',$flags).GetValue($window)
+    $tabChecks = 0
+    foreach ($brand in [Enum]::GetValues([OpenDFT.BrandTab])) {
+        Invoke-NavigationTab $brandButtons[$brand]
+        $names = $tabs.Invoke($null,@($brand))
+        if ($type.GetField('_activeBrand',$flags).GetValue($window) -ne $brand -or $subButtons.Children.Count -ne $names.Count) {
+            throw "Brand tab navigation failed: $brand"
+        }
+        $tabChecks++
+        for ($i=0; $i -lt $names.Count; $i++) {
+            $sub = $subButtons.Children[$i]
+            Invoke-NavigationTab $sub
+            if ($sub.Child.Text -ne $names[$i] -or $type.GetField('_activeSubTab',$flags).GetValue($window) -ne $names[$i]) {
+                throw "Subtab navigation failed: $brand / $($names[$i])"
+            }
+            $tabChecks++
+        }
+    }
+    Write-Output "Passed $tabChecks brand and subtab navigation clicks."
     # Exercise only actions that exit locally when both device collections are empty.
     $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Xiaomi)
     $type.GetField('_activeSubTab',$flags).SetValue($window,'Xiaomi Special')
@@ -389,8 +408,24 @@ try {
     $adbSet.Add($other)
     $adbSet.Add($adb)
     $fbSet.Add($fastboot)
+    $zipBox = $type.GetField('_sideloadZipBox',$flags).GetValue($window)
+    $zipBox.Text = 'local-ota.zip'
     Set-TestConnections
     if ($adbCombo.SelectedIndex -ne 1 -or $cache.Count -ne 3) { throw 'ADB reorder lost the selected device' }
+    if ($zipBox.Text -ne 'local-ota.zip') { throw 'ADB reorder lost the current OTA file' }
+    $scanning.SetValue($window,$true)
+    try {
+        $adbCombo.SelectedIndex = 0
+        if ($cache.Count -or $list.Items.Count) { throw 'Manual ADB change during AUTO scan retained previous packages' }
+        if ($zipBox.Text) { throw 'Manual ADB change during AUTO scan retained the previous OTA file' }
+        $adbCombo.SelectedIndex = 1
+    } finally { $scanning.SetValue($window,$false) }
+    $zipBox.Text = 'local-ota.zip'
+    $null = $type.GetMethod('BuildNestedPartitionsView',$flags).Invoke($window,@())
+    $imageInput = $type.GetField('_flashFileBox',$flags).GetValue($window)
+    $eraseList = $type.GetField('_erasePartCombo',$flags).GetValue($window)
+    $imageInput.Text = 'device-specific.img'
+    $eraseList.SelectedIndex = 2
     $adbSet = [Collections.Generic.List[OpenDFT.AdbDevice]]::new()
     $adbSet.Add($other)
     $fbSet = [Collections.Generic.List[OpenDFT.FastbootDevice]]::new()
@@ -400,10 +435,50 @@ try {
     Set-TestConnections
     Set-TestConnections
     if ($adbCombo.SelectedIndex -ne -1 -or $portList.SelectedIndex -ne -1 -or $cache.Count) { throw 'Silent target switch on rescan' }
+    if ($zipBox.Text -or $imageInput.Text -or $eraseList.SelectedItem -eq 'userdata') { throw 'Stale firmware or erase selection after target disconnect' }
     $adbCombo.SelectedIndex = 0
     $portList.SelectedIndex = 0
     Set-TestConnections
     if ($adbCombo.SelectedIndex -ne 0 -or $portList.SelectedIndex -ne 0) { throw 'Explicit selection lost on rescan' }
+    $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Xiaomi)
+    $type.GetField('_activeSubTab',$flags).SetValue($window,'Fastboot')
+    $type.GetField('_xiaomiFastbootNestedTab',$flags).SetValue($window,'Services')
+    $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+    $fbView = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+    $recovery = $fbView.Children[1].Children[0].Children[0].Content
+    $script:pickPath = 'fixture.img'
+    try {
+        $script:beforePick = { $portList.SelectedIndex = -1; $portList.SelectedIndex = 0 }
+        $browseRecovery = $recovery.Children[0].Children[0]
+        $browseRecovery.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+        if ($recovery.Children[1].IsEnabled) { throw 'A target change inside the picker was ignored' }
+        $script:beforePick = $null
+        $browseRecovery.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+        if (!$recovery.Children[1].IsEnabled -or $recovery.Children[0].Children[1].Text -ne 'fixture.img') {
+            throw 'Stable target rejected the selected recovery path'
+        }
+    } finally {
+        $script:pickPath = $null
+        $script:beforePick = $null
+    }
+    Set-TestConnections
+    if (!$recovery.Children[1].IsEnabled) { throw 'Stable Fastboot scan removed the current recovery file' }
+    $portList.SelectedIndex = -1
+    if ($recovery.Children[1].IsEnabled -or $recovery.Children[0].Children[1].Text) { throw 'Fastboot change retained recovery image' }
+    $portList.SelectedIndex = 0
+    Invoke-NavigationTab $fbView.Children[0].Children[1]
+    $fbView = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+    $flashPanel = $fbView.Children[1].Content
+    $fake = [OpenDFT.FirmwarePartEntry]::new()
+    $fake.PartitionName = 'recovery'
+    $fake.FileName = 'recovery.img'
+    $null = $flashPanel.Children[2].Items.Add($fake)
+    $flashPanel.Children[2].SelectedIndex = 0
+    if (!$flashPanel.Children[3].IsEnabled) { throw 'Fastboot image selection ignored' }
+    $portList.SelectedIndex = -1
+    if ($flashPanel.Children[3].IsEnabled -or $flashPanel.Children[2].SelectedIndex -ge 0) { throw 'File list selection retained across Fastboot devices' }
+    $portList.SelectedIndex = 0
+    Write-Output 'Passed OTA, partition, recovery and image target-change checks.'
     $otherAgain = [OpenDFT.AdbDevice]::new()
     $otherAgain.Serial = $other.Serial
     $otherAgain.TransportId = '2'
@@ -427,6 +502,34 @@ try {
     $view = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
     $card = $view.Children[0].Children[0].Child.Children
     $fields = $card[2].Children
+    $first = $fields[2].Children[0].Child.Children[1]
+    $second = $fields[3].Children[0].Child.Children[1]
+    if ($first.IsEnabled -or $second.IsEnabled -or $card[0].IsEnabled) { throw 'Repair form initially active' }
+    $log.Blocks.Clear()
+    $card[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    if (![Windows.Documents.TextRange]::new($log.ContentStart,$log.ContentEnd).Text.Contains('Repair blocked')) {
+        throw 'Repair event accepted without consent'
+    }
+    foreach ($row in 2,3) {
+        $fields[$row].Children[1].IsChecked = $true
+        $fields[0].IsChecked = $true
+        $inputBox = $fields[$row].Children[0].Child.Children[1]
+        foreach ($invalid in '123','000000000000000','111111111111111','not-numeric') {
+            $inputBox.Text = $invalid
+            if ($card[0].IsEnabled) { throw "Invalid entry permitted for row $row" }
+        }
+        $fields[$row].Children[1].IsChecked = $false
+        $inputBox.Clear()
+    }
+    $fields[2].Children[1].IsChecked = $true
+    $fields[3].Children[1].IsChecked = $true
+    $first.Text = $second.Text = '490154203237518'
+    if ($card[0].IsEnabled) { throw 'Duplicate input across both SIM slots was accepted' }
+    $fields[2].Children[1].IsChecked = $false
+    $fields[3].Children[1].IsChecked = $false
+    $first.Clear()
+    $second.Clear()
+    Write-Output 'Passed blocked consent, duplicate and invalid-input checks for both fields.'
     $fields[0].IsChecked = $true
     $entry = $fields[2].Children[0].Child.Children[1]
     $entry.Text = '123'
@@ -451,8 +554,43 @@ try {
     if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Mode change retained prior input' }
     $fields[0].IsChecked = $true
     $entry.Text = '123'
-    $portList.SelectedIndex = -1
-    if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Manual selection retained prior input' }
+    $scanning.SetValue($window,$true)
+    try {
+        $portList.SelectedIndex = -1
+        if ($fields[0].IsChecked -or $entry.Text -or $entry.CanUndo) { throw 'Manual port change during AUTO scan retained prior input' }
+    } finally { $scanning.SetValue($window,$false) }
+    $stop = $type.GetField('_stopBtn',$flags).GetValue($window)
+    $type.GetMethod('StartOperationRaw',$flags).Invoke($window,@('Stop test',$false))
+    if ($adbCombo.IsEnabled -or $portList.IsEnabled -or !$stop.IsEnabled) { throw 'Device selection not locked during an operation' }
+    $stop.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    if ($stop.IsEnabled) { throw 'Stop button stayed enabled while stopping' }
+    $type.GetMethod('EndOperation',$flags).Invoke($window,@($false))
+    if (!$adbCombo.IsEnabled -or !$portList.IsEnabled -or $progress.Text -ne 'Stopped') { throw 'Stop did not release both target selectors' }
+    $diagTarget = $type.GetMethod('SelectedDiagPort',$flags)
+    $otherUsb.Name = 'Diagnostics'
+    $otherUsb.ChipHint = 'Qualcomm'
+    $portList.SelectedIndex = 0
+    if ($null -eq $diagTarget.Invoke($window,@())) { throw 'Unique fixture port unexpectedly unavailable' }
+    $priorVersion = $type.GetField('_portSelectionVersion',$flags).GetValue($window)
+    $clash = [OpenDFT.ComPortInfo]::new()
+    $clash.Name = 'Other device'
+    $clash.ComPort = $otherUsb.ComPort.ToLowerInvariant()
+    $clash.PnpDeviceId = 'USB\C'
+    $portsBeforeCollision = $usbSet
+    $usbSet = [Collections.Generic.List[OpenDFT.ComPortInfo]]::new()
+    $usbSet.Add($otherUsb)
+    $usbSet.Add($clash)
+    Set-TestConnections
+    if ($portList.SelectedIndex -ne -1) { throw 'Conflicting COM number retained a target during rescan' }
+    $portList.SelectedIndex = 0
+    if ($null -ne $diagTarget.Invoke($window,@())) { throw 'Manual selection accepted an ambiguous COM port' }
+    $usbSet = $portsBeforeCollision
+    Set-TestConnections
+    $portList.SelectedIndex = 0
+    if ($type.GetMethod('SelectionMatches',$flags).Invoke($window,@($otherUsb,$priorVersion))) {
+        throw 'Reconnecting a device must not reuse a previous confirmation'
+    }
+    Write-Output 'Passed duplicate COM and stale confirmation checks.'
     $adbSet.Add($other)
     $fbSet.Add($replacement)
     $fbSet.Add($replacement)
@@ -462,6 +600,8 @@ try {
     if ($type.GetMethod('SelectedAdbSerial',$flags).Invoke($window,@()) -or $selected.Invoke($window,@())) {
         throw 'Ambiguous serial was allowed as a command target'
     }
+    . (Join-Path $PSScriptRoot 'PlatformToolSmoke.ps1')
+    $inventory | Export-Csv -Path (Join-Path $PSScriptRoot '..\release\OpenDFT-feature-audit.csv') -Encoding UTF8 @csvOptions
     Write-Output "Passed $count WPF layout checks, $offlineChecks offline button checks, Smart Test and CIT menus, mode gates, progress, target selection, EDL/MTK ports, Mi Assistant, QCN filters, EFS, APK filtering and multi-select."
 } finally {
     $window.Close()

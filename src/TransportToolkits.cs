@@ -249,7 +249,7 @@ namespace OpenDFT
             string serial = SelectedAdbSerial();
             if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device while idle."); return; }
             StartOperationRaw("Smart Test Config", true);
-            _adbCombo.IsEnabled = _rightWorkspace.IsEnabled = false;
+            _rightWorkspace.IsEnabled = false;
             bool complete = false;
             try
             {
@@ -265,7 +265,7 @@ namespace OpenDFT
             catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             finally
             {
-                _adbCombo.IsEnabled = _rightWorkspace.IsEnabled = true;
+                _rightWorkspace.IsEnabled = true;
                 EndOperation(!complete);
             }
         }

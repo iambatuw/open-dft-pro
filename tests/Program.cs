@@ -66,8 +66,13 @@ namespace OpenDFT.Tests
             Assert(refused && calls == 1, "No launcher never opens About phone or another fallback");
         }
 
-        private static void Main()
+        private static void Main(string[] args)
         {
+            if (args.Length != 0)
+            {
+                Environment.ExitCode = PlatformToolFixture.Run(args);
+                return;
+            }
             TestSmartTestLauncher();
             FirmwareInspectorTests.Run(Assert);
             // SafetyGuard tests
@@ -158,7 +163,9 @@ namespace OpenDFT.Tests
 
                 foreach (string action in new[] { "fastboot_erase_partition", "fastboot_flash_partition" })
                 {
-                    foreach (string partition in new[] { "EFS", "efs_b", "modemst1", "modemst2", "fsg", "fsc", "nvram", "nvdata" })
+                    foreach (string partition in new[] { "EFS", "efs_b", "modemst1", "modemst2", "fsg", "fsc", "nvram", "nvdata",
+                        "init_boot", "init_boot_a", "VENDOR_BOOT_B", "vendor_kernel_boot", "vbmeta_system_a", "vbmeta_vendor",
+                        "boot_ab", "xbl_ab", "ABL_AB", "-invalid" })
                     {
                         var preview = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                         {
@@ -218,14 +225,27 @@ namespace OpenDFT.Tests
                 File.WriteAllBytes(tmpImg, bytes);
                 Assert(!SafetyGuard.EvaluateActionSafety(bootRequest).Blocked, "Legacy Android boot image uses the header page size");
 
-                var sideload = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
+                var sideloadReq = new SafeActionRequest
                 {
                     ActionId = "adb_sideload_zip",
                     Mode = ActionTargetMode.Adb,
                     Serial = "A51FB9C9",
                     LocalFilePath = tmpZip
-                });
-                Assert(!sideload.Blocked && sideload.DisplayCommand.Contains(" sideload "), "Allows adb sideload .zip");
+                };
+                Assert(SafetyGuard.EvaluateActionSafety(sideloadReq).Blocked, "Sideload rejects non-ZIP contents");
+                File.Delete(tmpZip);
+                using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Create))
+                using (var updater = zip.CreateEntry("META-INF/com/google/android/update-binary").Open())
+                    updater.WriteByte(1);
+                var sideload = SafetyGuard.EvaluateActionSafety(sideloadReq);
+                Assert(!sideload.Blocked && sideload.DisplayCommand.Contains(" sideload ") && sideload.Warning.Contains("unverified"),
+                    "Sideload distinguishes recovery archive structure from signature verification");
+                using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Update))
+                    zip.CreateEntry("META-INF/com/google/android/update-binary");
+                Assert(SafetyGuard.EvaluateActionSafety(sideloadReq).Blocked, "Sideload rejects duplicate recovery updaters");
+                Assert(DeviceService.QuoteArg(@"C:\test folder\") == "\"C:\\test folder\\\\\"" &&
+                    DeviceService.QuoteArg("a\"b") == "\"a\\\"b\"" && DeviceService.QuoteArg("") == "\"\"",
+                    "Windows command preview quotes spaces, trailing separators, embedded quotes and empty arguments");
 
                 var diagRoot = SafetyGuard.EvaluateActionSafety(new SafeActionRequest
                 {
@@ -308,6 +328,8 @@ namespace OpenDFT.Tests
             var shennong = DeviceDatabase.FilterModels("Xiaomi", "shennong");
             Assert(shennong.Count == 1 && shennong[0].ModelCode == "23116PN5BC", "DeviceDatabase filters shennong");
             var pixel9 = DeviceDatabase.FilterModels("GooglePixel", "tokay");
+            Assert(DeviceDatabase.FilterModels("NoSuchBrand", "").Count == 0, "Unknown brand never falls back to unrelated models");
+            Assert(DeviceDatabase.FilterModels(null, "tokay").Count > 0, "Unfiltered search can still find models by codename");
             Assert(pixel9.Count == 1 && DeviceDatabase.Models.Count >= 55, "DeviceDatabase contains 55+ multi-brand models");
 
             var pkgs = OutputParsers.ParsePackageList("package:com.whatsapp\npackage:com.android.chrome\n", false, false);
@@ -321,11 +343,28 @@ namespace OpenDFT.Tests
                 "  mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mCellBandwidths=[20000], mOperatorAlphaLong=Netgsm, getRilVoiceRadioTechnology=14(LTE), getRilDataRadioTechnology=14(LTE), mMcc=286 mMnc=01}\n" +
                 "  mDataConnectionState=0\n");
             string joinedTel = string.Join("\n", telLines);
-            Assert(joinedTel.Contains("ABSENT / OUT_OF_SERVICE") && joinedTel.Contains("Netgsm [286-01]") && joinedTel.Contains("Voice=LTE"), "ParseTelephonyRegistry parses Netgsm LTE cleanly");
-            Assert(joinedTel.Contains("20 MHz") && !joinedTel.Contains("mServiceState={") && joinedTel.Contains("Data Link 2    : Disconnected"), "Telephony summary uses MHz, hides raw objects and maps data link");
+            Assert(joinedTel.Contains("Voice=OUT_OF_SERVICE") && !joinedTel.Contains("ABSENT") && joinedTel.Contains("Netgsm [286-01]") && joinedTel.Contains("Voice=LTE"), "Out of service does not imply a missing SIM");
+            Assert(joinedTel.Contains("20 MHz") && !joinedTel.Contains("mServiceState={") && joinedTel.Contains("Data Link 2: Disconnected"), "Telephony summary uses MHz, hides raw objects and maps data link");
 
             var numericTel = OutputParsers.ParseTelephonyRegistry("mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mOperatorAlphaLong=Netgsm, mOperatorNumeric=28601, mVopsSupport=SUPPORTED, mCellBandwidths=[20000,10000]}\n");
-            Assert(string.Join("\n", numericTel).Contains("Netgsm [286-01]") && string.Join("\n", numericTel).Contains("VoPS / VoLTE   : Supported"), "Telephony summary reads operator numeric and VoPS");
+            Assert(string.Join("\n", numericTel).Contains("Netgsm [286-01]") && string.Join("\n", numericTel).Contains("VoPS: Supported"), "Telephony summary reads operator numeric and VoPS");
+            const string state = "mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), ";
+            Func<string,string> summary = input => string.Join("\n", OutputParsers.ParseTelephonyRegistry(input));
+            Assert(summary("Phone Id=0\nmServiceState={mVoiceRegState=0(IN_SERVICE), mOperatorAlphaLong=null, mOperatorAlphaShort=Demo}").Contains("Demo"),
+                "Telephony falls back to the short operator name if no long name is available");
+            var second = summary("Phone Id=1\n" + state + "mOperatorAlphaLong=Demo, mOperatorNumeric=310260, LteVopsSupportInfo :  mVopsSupport = 2}\n" +
+                "mDataConnectionState=5\nPhone Id=0\nmServiceState=null\nmDataConnectionState=2\n");
+            Assert(second.Contains("SIM Slot 2") && second.Contains("Data Link 2: Handover") && !second.Contains("Slot 1") &&
+                !second.Contains("Data Link 1") && second.Contains("Demo [310-260]"), "Sparse telephony registry retains actual phone index");
+            Assert(second.Contains("VoPS: Supported") && !second.Contains("VoLTE"), "LTE VoPS does not imply active VoLTE");
+            Assert(summary(state + "LteVopsSupportInfo : mVopsSupport = 1}").Contains("VoPS: Unknown") &&
+                summary(state + "NrVopsSupportInfo : mVopsSupport = 1}").Contains("VoPS: Supported"), "LTE and NR VoPS numeric codes differ");
+            Assert(summary(state + "LteVopsSupportInfo : mVopsSupport = 3}").Contains("VoPS: Not supported") &&
+                summary(state + "NrVopsSupportInfo : mVopsSupport = 0}").Contains("VoPS: Not supported"), "Explicit lack of VoPS support is reported");
+            Assert(summary("Phone Id=1 " + state + "mOperatorAlphaLong=" + new string('Z', 3500) + "}\n" +
+                "mDataConnectionState=2 data from history\ncall log: " + state + "mOperatorAlphaLong=History}").Length < 150,
+                "Malformed operator, link and history lines do not leak object dumps");
+            Assert(summary("Permission Denial: telephony.registry") == "" && summary("mServiceState=null") == "", "Empty or denied registry is not success");
 
             var rawXml = OutputParsers.ParseQualcommRawprogramXml("<data><program label=\"modem\" filename=\"NON-HLOS.bin\" start_sector=\"100\" num_partition_sectors=\"2048\" /></data>");
             Assert(rawXml.Count == 1 && rawXml[0].PartitionName == "modem" && rawXml[0].FileName == "NON-HLOS.bin", "ParseQualcommRawprogramXml parses XML");
@@ -360,6 +399,15 @@ namespace OpenDFT.Tests
                 "Xiaomi USB diagnostics interface is recognized");
             Assert(!DiagPortProbe.IsCandidate(new ComPortInfo { Name = "Diagnostics", ChipHint = "Qualcomm", PnpDeviceId = "USB\\VID_05C6&PID_9008", ComPort = "COM5" }) &&
                 !DiagPortProbe.IsCandidate(new ComPortInfo { Name = "Qualcomm modem", ChipHint = "Qualcomm", ComPort = "COM6" }), "EDL and modem ports are excluded");
+            var target = new ComPortInfo { Name = "Diagnostics", ChipHint = "Qualcomm", PnpDeviceId = @"USB\A", ComPort = "COM7" };
+            var another = new ComPortInfo { Name = "Diagnostics", ChipHint = "Qualcomm", PnpDeviceId = @"USB\B", ComPort = "com7" };
+            Assert(DeviceService.IsUniqueDiagTarget(new[] { target }, target), "Single matching COM and hardware ID");
+            Assert(!DeviceService.IsUniqueDiagTarget(new[] { another }, target), "COM reuse cannot target a different device");
+            Assert(!DeviceService.IsUniqueDiagTarget(new[] { target, another }, target), "Duplicate COM numbers are ambiguous even with different hardware IDs");
+            another.Name = "Modem";
+            Assert(!DeviceService.IsUniqueDiagTarget(new[] { target, another }, target), "A conflicting non-DIAG device also blocks the port");
+            target.PnpDeviceId = "";
+            Assert(!DeviceService.IsUniqueDiagTarget(new[] { target }, target), "Reject COM without hardware ID");
             Assert(DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Performing Streamed Install\r\nSuccess\r\n" }) &&
                 !DiagPortProbe.InstallConfirmed(new ActionResult { Success = true, Stdout = "Failure [INSTALL_FAILED_INVALID_APK]" }) &&
                 !DiagPortProbe.InstallConfirmed(new ActionResult { Success = false, Stdout = "Success" }), "ADB must confirm APK installation");
@@ -614,22 +662,50 @@ namespace OpenDFT.Tests
                 catch (System.Xml.XmlException) { invalid = true; }
                 Assert(invalid, "Reject rawprogram DTD");
                 string ota = Path.Combine(dir, "test-ota.zip");
+                var otaAction = new SafeActionRequest { Mode = ActionTargetMode.Adb, Serial = "TEST",
+                    ActionId = "adb_sideload_zip", LocalFilePath = ota };
+                byte[] samplePayload = {
+                    67, 114, 65, 85, 0, 0, 0, 0, 0, 0, 0, 2,
+                    0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0x18, 0x80, 0x20
+                };
+                foreach (var broken in new[] { "truncated", "bad magic", "unsupported version", "missing manifest", "oversize manifest", "oversize signature" })
+                {
+                    var bytes = (byte[])samplePayload.Clone();
+                    switch (broken)
+                    {
+                        case "truncated": Array.Resize(ref bytes, 5); break;
+                        case "bad magic": bytes[0] = 0; break;
+                        case "unsupported version": bytes[11] = 42; break;
+                        case "missing manifest": bytes[19] = 0; break;
+                        case "oversize manifest": bytes[12] = 0xff; break;
+                        case "oversize signature": bytes[20] = 0xff; break;
+                    }
+                    using (var zip = ZipFile.Open(ota, ZipArchiveMode.Create))
+                    using (var payload = new BinaryWriter(zip.CreateEntry("payload.bin").Open()))
+                        payload.Write(bytes);
+                    Assert(SafetyGuard.EvaluateActionSafety(otaAction).Blocked, "OTA guard rejects " + broken);
+                    File.Delete(ota);
+                }
                 using (var zip = ZipFile.Open(ota, ZipArchiveMode.Create))
                 {
                     using (var payload = new BinaryWriter(zip.CreateEntry("payload.bin").Open()))
-                        payload.Write(new byte[] { 67, 114, 65, 85, 0 });
+                        payload.Write(samplePayload);
                     using (var metadata = new StreamWriter(zip.CreateEntry("META-INF/com/android/metadata").Open()))
                         metadata.Write("pre-device=test\npost-build-incremental=123\npost-security-patch-level=2026-01-01\nother=hidden");
                 }
                 var fields = OutputParsers.InspectOta(ota);
+                Assert(!SafetyGuard.EvaluateActionSafety(otaAction).Blocked, "Bounded OTA v2 payload can proceed to confirmation");
                 Assert(fields.Count == 4 && fields[1].Value == "test" && fields[2].Value == "123", "OTA metadata fields");
                 using (var zip = ZipFile.Open(ota, ZipArchiveMode.Update)) zip.GetEntry("payload.bin").Delete();
                 invalid = false;
                 try { OutputParsers.InspectOta(ota); }
                 catch (InvalidDataException) { invalid = true; }
                 Assert(invalid, "Metadata alone is not an OTA package");
-                string testApk = Path.Combine(dir, "split.apk");
+                string testApk = Path.Combine(dir, "sample split.apk");
+                var installReq = new SafeActionRequest { Mode = ActionTargetMode.Adb, Serial = "TEST",
+                    ActionId = "adb_install_apk", LocalFilePath = testApk };
                 File.WriteAllText(testApk, "incomplete");
+                Assert(SafetyGuard.EvaluateActionSafety(installReq).Blocked, "Install APK rejects a renamed text file");
                 Assert(!DeviceService.HasApkManifest(testApk), "APK backup rejects broken archive");
                 File.Delete(testApk);
                 using (var archive = ZipFile.Open(testApk, ZipArchiveMode.Create))
@@ -639,6 +715,11 @@ namespace OpenDFT.Tests
                 using (var manifest = archive.CreateEntry("AndroidManifest.xml").Open())
                     manifest.WriteByte(1);
                 Assert(DeviceService.HasApkManifest(testApk), "APK backup checks for nonempty manifest");
+                var install = SafetyGuard.EvaluateActionSafety(installReq);
+                Assert(!install.Blocked && install.DisplayCommand.EndsWith("\"" + testApk + "\""), "Install APK shows the quoted file path");
+                TestApkSet(dir, testApk);
+                using (var archive = ZipFile.Open(testApk, ZipArchiveMode.Update)) archive.CreateEntry("AndroidManifest.xml");
+                Assert(SafetyGuard.EvaluateActionSafety(installReq).Blocked, "Install APK rejects duplicate manifests");
                 string infPath = Path.Combine(srcDir, "android_winusb.inf");
                 File.WriteAllText(infPath,
                     "[Version]\r\nClass=AndroidUsbDeviceClass\r\nProvider=%ProviderName%\r\nDriverVer=08/28/2014,11.0.0000.0000\r\n" +
@@ -711,7 +792,7 @@ namespace OpenDFT.Tests
                     return new ActionResult { Success = true, Stdout = uninstalledState ? "package:com.android.settings\n" : "package:com.android.updater\n" };
                 if (cmd == "shell pm list packages -d --user 0")
                     return new ActionResult { Success = true, Stdout = disabledState ? "package:com.android.updater\n" : "" };
-                if (cmd == "shell pm list packages -u")
+                if (cmd == "shell pm list packages -u --user 0")
                     return new ActionResult { Success = true, Stdout = "package:com.android.updater\n" };
                 if (cmd == "shell pm disable-user --user 0 com.android.updater")
                 {
@@ -724,7 +805,7 @@ namespace OpenDFT.Tests
                     uninstalledState = true;
                     return new ActionResult { Success = true, Stdout = "Success" };
                 }
-                if (cmd == "shell cmd package install-existing com.android.updater")
+                if (cmd == "shell cmd package install-existing --user 0 com.android.updater")
                 {
                     uninstalledState = false;
                     return new ActionResult { Success = true, Stdout = "Package com.android.updater installed for user: 0" };
@@ -764,6 +845,91 @@ namespace OpenDFT.Tests
             }
             catch (IOException) { rejected = true; }
             Assert(rejected && !uninstalledState, "Updater timeout never triggers uninstall");
+            rejected = false;
+            try
+            {
+                DeviceService.RestoreUpdatePackagesWithRunner(args => Array.IndexOf(args, "-d") >= 0
+                    ? new ActionResult { Success = true, Stdout = "Error: android service unavailable" } : fakeAdb(args));
+            }
+            catch (IOException) { rejected = true; }
+            Assert(rejected, "Updater does not confuse a service error with an empty disabled list");
+            rejected = false;
+            try
+            {
+                DeviceService.RestoreUpdatePackagesWithRunner(args => Array.IndexOf(args, "enable") >= 0
+                    ? new ActionResult { Success = true, Stderr = "Error: package service unavailable" } : fakeAdb(args));
+            }
+            catch (IOException) { rejected = true; }
+            Assert(rejected, "An already enabled updater cannot hide a failed enable command");
+            TestPackageChanges();
+        }
+
+        private static void TestApkSet(string dir, string apk)
+        {
+            const string paths = "package:/data/app/base.apk\npackage:/data/app/split.apk";
+            const string package = "org.fixture";
+            string folder = Directory.CreateDirectory(Path.Combine(dir, "APK Test")).FullName;
+            string target = Path.Combine(folder, package);
+            int calls = 0;
+            Func<string, string, ActionResult> copy = (source, dest) =>
+            {
+                calls++;
+                File.Copy(apk, dest);
+                return new ActionResult { Success = true };
+            };
+            var bad = DeviceService.SaveApkSet(package, paths + "\nError: interrupted", folder, copy, () => false);
+            Assert(!bad.Success && calls == 0, "APK backup rejects incomplete package output before copying");
+            var partial = DeviceService.SaveApkSet(package, paths, folder, (source, dest) =>
+            {
+                if (source.EndsWith("base.apk")) return copy(source, dest);
+                File.WriteAllText(dest, "incomplete split");
+                return new ActionResult { Success = true };
+            }, () => false);
+            Assert(!partial.Success && Directory.GetFileSystemEntries(folder).Length == 0,
+                "Invalid second APK split leaves no partial backup");
+            calls = 0;
+            bool stopped = false;
+            try { DeviceService.SaveApkSet(package, paths, folder, copy, () => calls == 2); }
+            catch (OperationCanceledException) { stopped = true; }
+            Assert(stopped && Directory.GetFileSystemEntries(folder).Length == 0, "STOP before APK publication cleans all splits");
+            var complete = DeviceService.SaveApkSet(package, paths, folder, copy, () => false);
+            Assert(complete.Success && Directory.GetFiles(target).Length == 2, "APK publishes both splits together");
+            calls = 0;
+            Assert(!DeviceService.SaveApkSet(package, paths, folder, copy, () => false).Success &&
+                calls == 0 && Directory.GetFiles(target).Length == 2, "APK backup never replaces an existing backup");
+        }
+
+        private static void TestPackageChanges()
+        {
+            const string pkg = "org.example.app";
+            const string uninstall = "adb_uninstall_user0";
+            var command = new ActionResult { Success = true, Stdout = "Success" };
+            var installed = new ActionResult { Success = true, Stdout = "package:android\npackage:" + pkg };
+            var others = new ActionResult { Success = true, Stdout = "package:android\npackage:" + pkg + ".extra" };
+            foreach (var action in new[] { "adb_enable_package", "adb_disable_package", uninstall })
+            {
+                var preview = SafetyGuard.EvaluateActionSafety(new SafeActionRequest {
+                    ActionId = action, Serial = "TEST", Mode = ActionTargetMode.Adb, PackageName = pkg });
+                Assert(!preview.Blocked && string.Join(" ", preview.Args).EndsWith("--user 0 " + pkg), action + " targets user 0");
+                string filter = action == uninstall ? "" : action == "adb_enable_package" ? "-e " : "-d ";
+                var verified = DeviceService.VerifyPackageChange(action, pkg, command, args =>
+                {
+                    if (string.Join(" ", args) != "shell pm list packages " + filter + "--user 0") throw new Exception("Wrong package query");
+                    return action == uninstall ? others : installed;
+                });
+                Assert(verified.Success && verified.Stdout.Contains("verified"), action + " confirms the exact package state");
+                Assert(!DeviceService.VerifyPackageChange(action, pkg, command, args => action == uninstall ? installed : others).Success,
+                    action + " rejects unchanged state after command success");
+                var failure = new ActionResult { Success = true, Stdout = "Failure [not permitted]" };
+                Assert(!DeviceService.VerifyPackageChange(action, pkg, failure, args => { throw new Exception("Unexpected query"); }).Success,
+                    action + " rejects Android failure with zero exit code");
+            }
+            foreach (string content in new[] { "", "package:android\nError: query interrupted", "package:" })
+                Assert(!DeviceService.VerifyPackageChange(uninstall, pkg, command,
+                    args => new ActionResult { Success = true, Stdout = content }).Success, "Uninstall rejects incomplete package list");
+            Assert(!DeviceService.VerifyPackageChange(uninstall, pkg, command,
+                args => new ActionResult { Success = true, Stdout = "package:android", Stderr = "Permission denied" }).Success,
+                "Uninstall rejects failed read-back on stderr");
         }
 
         private static void TestDiagRepair()

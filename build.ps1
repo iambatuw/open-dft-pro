@@ -32,7 +32,7 @@ Write-Host "[2/3] Birim testleri derleniyor..." -ForegroundColor Cyan
     -r:"$fx\System.Management.dll" `
     -r:"$fx\System.IO.Compression.dll" `
     -r:"$fx\System.IO.Compression.FileSystem.dll" `
-    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DiagNvSession.cs" "src\DiagImeiRepair.cs" "src\QcnFile.cs" "src\NvBackupService.cs" "src\DriverService.cs" "src\DeviceService.cs" "tests\QcnFileTests.cs" "tests\Program.cs"
+    "src\Models.cs" "src\DeviceDatabase.cs" "src\SafetyGuard.cs" "src\OutputParsers.cs" "src\DiagPortProbe.cs" "src\DiagNvSession.cs" "src\DiagImeiRepair.cs" "src\QcnFile.cs" "src\NvBackupService.cs" "src\DriverService.cs" "src\DeviceService.cs" "tests\QcnFileTests.cs" "tests\PlatformToolFixture.cs" "tests\Program.cs"
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "[3/3] Birim testleri calistiriliyor..." -ForegroundColor Cyan

@@ -11,7 +11,8 @@ namespace OpenDFT
         {
             "efs", "nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist",
             "preloader", "xbl", "xbl_config", "abl", "modem", "modemst1", "modemst2",
-            "fsg", "fsc", "boot", "vbmeta", "dtbo", "super"
+            "fsg", "fsc", "boot", "init_boot", "vendor_boot", "vendor_kernel_boot",
+            "vbmeta", "vbmeta_system", "vbmeta_vendor", "dtbo", "super"
         };
 
         private static readonly Regex SerialRegex = new Regex(@"^[A-Za-z0-9._:\-]+$", RegexOptions.Compiled);
@@ -42,6 +43,8 @@ namespace OpenDFT
         {
             string normalized = (partition ?? "").Trim().ToLowerInvariant();
             if (CriticalPartitions.Contains(normalized)) return true;
+            if (normalized.EndsWith("_ab", StringComparison.Ordinal))
+                return CriticalPartitions.Contains(normalized.Substring(0, normalized.Length - 3));
             if (normalized.EndsWith("_a", StringComparison.Ordinal) || normalized.EndsWith("_b", StringComparison.Ordinal))
             {
                 string baseName = normalized.Substring(0, normalized.Length - 2);
@@ -55,7 +58,7 @@ namespace OpenDFT
             if (string.IsNullOrWhiteSpace(partition))
                 throw new ArgumentException("Partition adı boş olamaz.");
             string trimmed = partition.Trim().ToLowerInvariant();
-            if (!PartitionRegex.IsMatch(trimmed))
+            if (trimmed.StartsWith("-", StringComparison.Ordinal) || !PartitionRegex.IsMatch(trimmed))
                 throw new ArgumentException("Geçersiz partition adı: " + trimmed);
             return trimmed;
         }
@@ -64,9 +67,11 @@ namespace OpenDFT
         {
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("Dosya yolu boş olamaz.");
-            string trimmed = path.Trim().Trim('"');
+            string trimmed = Path.GetFullPath(path.Trim().Trim('"'));
             if (!File.Exists(trimmed))
                 throw new ArgumentException("Dosya bulunamadı: " + trimmed);
+            if (new FileInfo(trimmed).Length == 0)
+                throw new InvalidDataException("The selected file is empty.");
             if (!string.IsNullOrEmpty(expectedExt))
             {
                 string ext = Path.GetExtension(trimmed);
@@ -238,14 +243,17 @@ namespace OpenDFT
 
                     case "adb_sideload_zip":
                         string zipPath = ValidateLocalFilePath(req.LocalFilePath, ".zip");
+                        OutputParsers.InspectOta(zipPath);
                         preview.Args.Add("sideload");
                         preview.Args.Add(zipPath);
                         preview.Risk = ActionRiskLevel.High;
-                        preview.Warning = "Streams official signed OTA ZIP to Recovery / Mi Assistant ADB Sideload.";
+                        preview.Warning = "Sends the ZIP to recovery. OpenDFT checked the package structure only. Signature and device compatibility are unverified.";
                         break;
 
                     case "adb_install_apk":
                         string apkPath = ValidateLocalFilePath(req.LocalFilePath, ".apk");
+                        if (!DeviceService.HasApkManifest(apkPath))
+                            throw new InvalidDataException("Expected an APK archive with a single readable AndroidManifest.xml.");
                         preview.Args.Add("install");
                         preview.Args.Add("-r");
                         preview.Args.Add(apkPath);
@@ -270,9 +278,11 @@ namespace OpenDFT
                         preview.Args.Add("shell");
                         preview.Args.Add("pm");
                         preview.Args.Add("enable");
+                        preview.Args.Add("--user");
+                        preview.Args.Add("0");
                         preview.Args.Add(enPkg);
                         preview.Risk = ActionRiskLevel.Low;
-                        preview.Warning = "Re-enables the selected package.";
+                        preview.Warning = "Re-enables the selected package for user 0.";
                         break;
 
                     case "adb_uninstall_user0":
@@ -388,7 +398,7 @@ namespace OpenDFT
                 preview.BlockReason = ex.Message;
             }
 
-            preview.DisplayCommand = preview.Executable + " " + string.Join(" ", preview.Args);
+            preview.DisplayCommand = preview.Executable + " " + string.Join(" ", preview.Args.ConvertAll(DeviceService.QuoteArg));
             return preview;
         }
     }

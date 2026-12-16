@@ -25,8 +25,8 @@
   - **Unisoc** altında USB port taraması ve PAC başlığı, dosya tablosu ve CRC kontrolleri bulunur. Samsung paketleri için TAR yapısı ve desteklenen `.tar.md5` son ekleri denetlenir. Bu kontroller imzayı veya model uyumunu doğrulamaz.
   - **Oppo/Realme**, **Vivo**, **Rockchip** ve **Google(pixel)** ortak ADB ve Fastboot araçlarını kullanır. Kullanılabilir işlemler sekmeye göre değişir.
 - **Operation Mode** — Xiaomi Special, Qualcomm General ve Qualcomm Diag & QCN ekranlarında `ADB` veya `DIAG` seçip `Read Info` düğmesine basın. Varsayılan ADB'dir. Seçim oturum içinde bu üç ekran arasında korunur. Yalnızca yanındaki okuma düğmesini etkiler. QCN, EFS ve diğer işlemler kendi bağlantı koşullarını kullanır.
-  - `dumpsys telephony.registry` içerisindeki uzun Java nesnesi blokları `ParseTelephonyRegistry` ile okunaklı `SIM Slot / Operator [MCC-MNC] / LTE / Voice-Data` özetine dönüştürülür.
-  - Çift SIM aynı Baseband dizesini bildiriyorsa tekilleştirilir ve gerçek DFT Pro biçiminde hizalı olarak loglanır.
+- `Read Info [adb]` ve `Network & SIM`, Android'in bildirdiği telefon sırasını ve şebeke kayıtlarını özetler. Operatör, MCC-MNC, radyo teknolojisi ve VoPS bilgileri varsa gösterilir. Aynı modem sürümü bir kez yazılır. Servis dışı olmak SIM kartın çıkarıldığı anlamına gelmez.
+- `Screenshot`, PNG dosyasını önce geçici bir konuma alır. Eksik aktarım algılanırsa önceki dosyayı korur. `Save Log` ile kaydedilen metin cihaz kimliklerini içerebilir.
   - DIAG seçilince yalnızca seçili Diagnostics COM portu sorgulanır. Port bulunamazsa ADB'ye geçilmez. ADB radyo özetini `Network & SIM` ile okuyabilirsiniz.
 - **Xiaomi Fastboot** — `Services` ekranından bilgi okuma, yeniden başlatma, slot seçimi ve ayrı recovery bölümü olan cihazlarda recovery imajı seçimi yapılır. `Factory reset` kullanıcı verilerini siler. `Fastboot Flash` ana klasör ve `images/` içeriğini birlikte listeler. Tek bir desteklenen `.img` seçilip onaylanabilir. PORT listesinden Fastboot cihazı seçilmelidir.
 - **Adb Toolkit** — Android açıkken yetkilendirilmiş ADB cihazından ağ, pil, ön plandaki uygulama ve bağlı dosya sistemleri okunabilir. Yeniden başlatma hedefleri arasında recovery, bootloader, fastbootd ve sideload bulunur.
@@ -40,7 +40,7 @@
 - **TWRP Mode** — `Backup EFS` ve `Restore EFS` deneysel özelliklerdir. ADB listesinde `recovery` durumunda, root yetkili ADB oturumu olan uyumlu bir TWRP gerekir. Android'de yalnızca `su` bulunması yeterli olmaz. OpenDFT, TWRP v3 ADB akışındaki `emmc` imajlarını ve kurtarma tablosunda açıkça tanımlanmış `/efs` veya `/efs1` grubunu denetler. `Wipe EFS` ve `Wipe EFS(adb) New` devre dışıdır.
   - Yedek klasörü `Belgeler\OpenDFT\Backups` altında açılır. **`efs.ab` şifresizdir.** Bulut eşitlemesi ve klasör erişimine dikkat edin. Arşivi ve `efs.ab.binding` dosyasını birlikte saklayın. Geri yükleme aynı Windows kullanıcı profili, aynı telefon ve aynı bölüm düzenini gerektirir.
   - Geri yüklemeden önce `before.ab` oluşturulur. Mevcut imajlar aynıysa yazma atlanır. İşlem sonrasında `after.ab` içindeki imajlar kaynakla karşılaştırılır. Kesinti halinde otomatik geri alma yoktur. Hücresel bağlantı kaybolabilir. Fiziksel cihaz testi yapılmadı.
-- **Apk Manager** — Kullanıcı 0 için `All`, `User`, `System`, `Disabled` filtreleri ve paket adıyla arama kullanılabilir. `Foreground App` ön plandaki paketi sorgular. Ctrl veya Shift ile birden fazla paket seçildiğinde `Backup Mass App` düğmesi görünür. Her uygulamanın ana APK ve ek APK dosyaları kendi klasörüne kaydedilir. Arşivde boş olmayan bir `AndroidManifest.xml` aranır. Uygulama verileri yedeklenmez.
+- **Apk Manager** — Kullanıcı 0 için `All`, `User`, `System` ve `Disabled` filtreleri bulunur. Etkinleştirme, devre dışı bırakma ve kaldırma sonrasında paket durumu aynı cihazda tekrar sorgulanır. `Foreground App` ön plandaki paketi gösterir. Ctrl veya Shift ile çoklu seçim yaptığınızda `Backup Mass App` görünür. Ana APK ve ek APK'lar tek bir uygulama klasörüne kaydedilir. Bir parça eksikse veya manifest denetiminden geçmezse o uygulama için yarım yedek bırakılmaz. Uygulama verileri yedeklenmez.
 - **Redmi Note 12 5G (`sunstone`)**: Cihaz kataloğuna eklendi; root erişimi `su` dosyasının varlığına göre değil `uid 0` sonucuna göre gösterilir. ADB/Fastboot okuma hataları başarı olarak raporlanmaz.
 - **Xiaomi ve Qualcomm → Enable Diag** — Sol tıklama, sistem uygulamalarının [standart başlatıcı girişleri](https://developer.android.com/reference/android/content/Intent#CATEGORY_LAUNCHER) içinde Smart Test Config adlı tek bir etkin ve dışarıya açık giriş arar. Eşleşme varsa onu açar, ardından ön plandaki bileşeni kontrol eder. Simge veya ad uygulama kaynaklarında saklıysa ya da ekran uygulama içi bir alt menüyse eşleşme bulunamayabilir. Xiaomi 14 Pro üzerinde doğrulanmadı. Bu işlem USB yapılandırmasını değiştirmez. Yeni Diagnostics portları taramada ayrıca gösterilir.
   - Sağ tıklama mevcut `Enable Diag (Root)` seçeneğini açar. `Hardware Test (CIT)` ayrı bir kısayoldur. İki işlem de Telefon hakkında ekranına yönlendirmez.
@@ -62,7 +62,8 @@
 ## Sınırlar ve Güvenlik
 
 - **Repair [Diag]** — Xiaomi Special içinden aynı cihazın boş fabrika kaydı için Legacy veya indeksli DIAG erişimi kullanılır. Yazılımdaki kontrol basamağı denetimi IMEI'nin cihaza ait olduğunu kanıtlamaz. İlk yazmadan önce seçili tüm kayıtlar okunur ve yedeklenir. Farklı veya tanınmayan dolu kimliğin üzerine yazılmaz. Modemin izin verdiği değişiklikler geri okunup doğrulanır. Cihaz uyumluluğu, fiziksel SIM eşleşmesi ve yeniden başlatma sonrası kalıcılık gerçek cihazda henüz doğrulanmadı.
-- **Güvenlik Kalkanı (`SafetyGuard`)**: Kritik NV/Modem/Bootloader bölümlerine (`efs`, `nvram`, `persist`, `preloader`, `xbl`, `modem`, `vbmeta`, `boot`, `super` ve `_a`/`_b` slot ekleri) silme veya flash yapılmasını engeller.
+- **Fastboot bölüm koruması** — `SafetyGuard`, kritik bölümlere yönelik silme ve yazma isteklerini engeller. Kapsamda `efs`, `nvram`, `nvdata`, `persist`, `preloader`, `xbl`, `modem`, `boot`, `init_boot`, `vendor_boot`, `vendor_kernel_boot`, `vbmeta`, `vbmeta_system`, `vbmeta_vendor`, `super` ve bu adların `_a`, `_b` ve `_ab` ekli biçimleri bulunur.
+- **Hedef seçimi** — İşlem süresince cihaz ve port seçimleri kilitlenir. Otomatik taramada sırası değişen cihazın seçimi korunur. Hedef değiştiğinde önceki onayı ve dosya seçimini tekrar yapın. Çakışan COM numaralarıyla DIAG işlemi başlatılmaz.
 
 ---
 
@@ -74,8 +75,9 @@ powershell -Sta -ExecutionPolicy Bypass -File .\tests\WorkspaceSmoke.ps1
 ```
 
 - `release\OpenDFT.exe` (Tek parça Native C# WPF uygulaması)
-- `tests\OpenDFT.Tests.exe` derleme sırasında çalışır.
-- İkinci komut WPF görünümlerini telefon bağlamadan denetler ve `release\OpenDFT-feature-audit.csv` üretir. `Wired` düğmenin tıklama olayına bağlı olduğunu, `Unavailable` işlem sunulmadığını gösterir. Radyo seçenekleri için işlem anahtarı yazılır.
+- `tests\OpenDFT.Tests.exe` derleme sırasında çalışır. Yerel Google USB r13 arşivini ayrıca kontrol etmek için derlemeden önce `OPENDFT_TEST_DRIVER_DIR` ortam değişkenini arşivin bulunduğu klasöre ayarlayabilirsiniz. Bu test sürücü kurmaz.
+- İkinci komut, gizli bir WPF penceresinde düğmeleri sınar ve `release\OpenDFT-feature-audit.csv` üretir. ADB ve Fastboot yanıtları için yerel test programını kullanır. Telefon bağlantısı gerekmez.
+- CSV'de aynı kontrol farklı görünümlerde tekrar edebilir. `State` sütununda `Wired` tıklama bağlantısını, `Unavailable` desteklenmeyen düğmeyi gösterir. `Test` sütununda `No device` cihaz yokken alınan sonucu, `Busy` meşgulken engellemeyi, `Picker cancel` dosya iptalini, `Destination only` açılacak hedefin doğrulanmasını, `Disabled` ilk açılışta pasif durumu belirtir. Sonuçların kapsamı [işlem denetiminde](AUDIT.md) yer alır.
 
 ## Güvenlik araştırması referansları
 

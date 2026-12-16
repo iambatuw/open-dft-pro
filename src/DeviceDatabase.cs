@@ -134,8 +134,7 @@ namespace OpenDFT
             IEnumerable<DeviceModelSpec> q = Models;
             if (!string.IsNullOrEmpty(brandFilter))
             {
-                var exact = Models.Where(m => m.Brand.Equals(brandFilter, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (exact.Count > 0) q = exact;
+                q = q.Where(m => m.Brand.Equals(brandFilter.Trim(), StringComparison.OrdinalIgnoreCase));
             }
             if (!string.IsNullOrWhiteSpace(searchText))
             {
