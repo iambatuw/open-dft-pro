@@ -238,7 +238,7 @@ namespace OpenDFT
             if (DiagImeiRepair.IsEmptyIdentity(data)) return "Empty";
             string value = DiagImeiRepair.DecodeImei(data);
             if (!OutputParsers.IsValidImei(value)) return "Unrecognized record";
-            return "***********" + value.Substring(11);
+            return value;
         }
 
         public static ActionResult ReadVersion(string comPort)

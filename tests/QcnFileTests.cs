@@ -131,6 +131,32 @@ namespace OpenDFT.Tests
                 try { NvBackupService.Scan(exchange, 1, 20, () => false, (a, b) => { }); }
                 catch (NvStatusException ex) { scanAbortedOnPerm = ex.Status == 7; }
                 assert(scanAbortedOnPerm, "NvBackupService.Scan aborts on permission error (status 7)");
+                var skipped = new List<int>();
+                Func<byte[], byte[]> missingParameter = req =>
+                {
+                    var reply = (byte[])req.Clone();
+                    reply[reply.Length - 2] = 6;
+                    return reply;
+                };
+                assert(Rejects<NvStatusException>(() => NvBackupService.Scan(missingParameter, -1, 1, () => false, (a,b) => { })),
+                    "Status 6 remains fatal without a partial backup reporter");
+                assert(Rejects<IOException>(() => NvBackupService.Scan(missingParameter, -1, 2, () => false, (a,b) => { }, skipped.Add))
+                    && skipped.SequenceEqual(new[] { 0, 1, 2 }), "All rejected items cannot produce an empty backup");
+                assert(Rejects<NvStatusException>(() => NvBackupService.Scan(exchange, 1, 20, () => false, (a,b) => { }, skipped.Add)),
+                    "Partial backup reporting never suppresses status 7");
+                skipped.Clear();
+                int seq = 0;
+                var partialRecords = NvBackupService.Scan(req => ++seq == 2 ? missingParameter(req) : (byte[])req.Clone(),
+                    -1, 2, () => false, (a,b) => { }, skipped.Add);
+                assert(skipped.SequenceEqual(new[] { 1 }) && partialRecords.Select(r => (int)r.Item).SequenceEqual(new[] { 0, 2 }),
+                    "Good records on both sides of a bad parameter are retained without placeholders");
+                foreach (string suffix in new[] { ".qcn", ".xqcn" })
+                {
+                    string partialPath = Path.Combine(dir, "qcn_partial_test" + suffix);
+                    QcnFile.Save(partialPath, partialRecords);
+                    assert(QcnFile.Load(partialPath).Select(r => (int)r.Item).SequenceEqual(new[] { 0, 2 }),
+                        "Partial scan survives file verification without a fabricated record in " + suffix);
+                }
 
                 var d7 = new byte[128]; d7[0] = 0x07;
                 simModem["2:7"] = d7;

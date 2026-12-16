@@ -1029,12 +1029,14 @@ namespace OpenDFT.Tests
             var legacyOnly = new byte[128];
             encodedBytes.CopyTo(legacyOnly, 0);
             DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == -1 ? legacyOnly : sub == 0 ? null : new byte[128]);
-            Assert(identityInfo.LegacyImei.EndsWith(originalImei.Substring(11)) && !identityInfo.LegacyImei.Contains(originalImei) &&
+            Assert(identityInfo.LegacyImei == originalImei &&
                 identityInfo.Imei1 == "Protected / Unavailable" && identityInfo.Imei2 == "Empty",
-                "DIAG masks the legacy value and distinguishes missing and empty indexed records");
+                "DIAG shows the full default value and distinguishes unavailable and empty records");
             DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == 1 ? legacyOnly : new byte[] { 0 });
             Assert(identityInfo.LegacyImei == "Protected / Unavailable" && identityInfo.Imei1 == "Protected / Unavailable" &&
-                identityInfo.Imei2.EndsWith(originalImei.Substring(11)), "Only the responding array can report its identity");
+                identityInfo.Imei2 == originalImei, "Only the responding array can report its full identity");
+            DiagPortProbe.ReadIdentityArrays(identityInfo, sub => sub == 0 ? legacyOnly : null);
+            Assert(identityInfo.Imei1 == originalImei && identityInfo.Imei2 == "Protected / Unavailable", "Full first identity never substitutes for an unavailable second one");
             bool invalidChecksum = false;
             try { DiagImeiRepair.EncodeImei("490154203237519"); } catch (ArgumentException) { invalidChecksum = true; }
             Assert(invalidChecksum, "Rejects wrong IMEI checksum before transport");

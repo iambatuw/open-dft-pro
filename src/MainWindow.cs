@@ -2675,15 +2675,16 @@ namespace OpenDFT
 
         private async Task RecoveryImageAsync(bool restore, RecoveryPartition partition = RecoveryPartition.EFS)
         {
+            if (OperationBlocked()) return;
             string serial = SelectedAdbSerial();
-            if (_isBusy || _isScanning || serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
+            string kind = TwrpEfs.Label(partition);
+            string title = (restore ? "Restore " : "Backup ") + kind;
+            if (serial == null || _adbDevices[_adbCombo.SelectedIndex].State != "recovery")
             {
-                AppendLog("#D32F2F", "Select an ADB device in TWRP recovery with root access.");
+                AppendLogRaw("#964308", title + " requires TWRP recovery with root ADB. A Diagnostics COM port cannot run this operation.");
                 return;
             }
-            string kind = TwrpEfs.Label(partition);
             string fileStem = partition.ToString().ToLowerInvariant();
-            string title = (restore ? "Restore " : "Backup ") + kind;
             string source = null;
             if (restore)
             {
@@ -2857,6 +2858,7 @@ namespace OpenDFT
             if (!write)
             {
                 var swReadQcn = Stopwatch.StartNew();
+                var rejected = new List<int>();
                 bool readComplete = false;
                 StartOperationRaw("READ QCN (" + (useXml ? "XQCN" : "QCN") + ") on " + selected.ComPort + " [" + SubscriptionLabel(subscription) + "]");
                 _rightWorkspace.IsEnabled = false;
@@ -2871,13 +2873,15 @@ namespace OpenDFT
                             return NvBackupService.Scan(session.Exchange, subscription, maxId, () => _service.IsCancelled, (cur, tot) =>
                             {
                                 if (cur - lastUi >= 64 || cur == tot) { lastUi = cur; SetProgressPercent(cur, tot); }
-                            });
+                            }, rejected.Add);
                         }
                     });
+                    if (_service.IsCancelled) throw new OperationCanceledException();
+                    bool partial = rejected.Count > 0;
                     backupFolder = CreateBackupFolder(selected.ComPort, "qcn");
                     string subTag = subscription == -1 ? "legacy" : "sim" + (subscription + 1);
                     string ext = useXml ? ".xqcn" : ".qcn";
-                    string filePath = Path.Combine(backupFolder, "qcn_backup_" + selected.ComPort + "_" + subTag + ext);
+                    string filePath = Path.Combine(backupFolder, (partial ? "qcn_partial_" : "qcn_backup_") + selected.ComPort + "_" + subTag + ext);
                     await Task.Run(() =>
                     {
                         if (_service.IsCancelled) throw new OperationCanceledException();
@@ -2888,21 +2892,33 @@ namespace OpenDFT
                     File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
                         "Format: " + (useXml ? "XQCN" : "QCN") + " (numbered NV backup)\r\nPort: " + selected.ComPort +
                         "\r\nSubscription: " + subscription + "\r\nRange: 0-" + maxId +
+                        (partial ? "\r\nPartial backup. NV status 6 (bad parameter), skipped IDs: " + string.Join(", ", rejected) : "") +
                         "\r\nRecords: " + records.Count + "\r\nFile: " + Path.GetFileName(filePath) +
                         "\r\nSHA256: " + sha + "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
                     AppendLogField("Saved path", filePath);
                     AppendLogField("NV records saved", records.Count.ToString());
                     AppendLogField("SHA-256", sha);
                     AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swReadQcn.Elapsed.Minutes, swReadQcn.Elapsed.Seconds));
-                    AppendLogRaw("#1B8A5A", "READ QCN completed and verified.");
+                    if (partial) AppendLogRaw("#964308", "Partial QCN saved. NV status 6 (bad parameter) for " + rejected.Count + " items. See manifest.txt.");
+                    else AppendLogRaw("#1B8A5A", "READ QCN completed and verified.");
                     readComplete = true;
                 }
                 catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "READ QCN cancelled before saving."); }
-                catch (Exception ex) { AppendLogRaw("#D32F2F", "READ QCN: " + ex.Message); }
+                catch (Exception ex)
+                {
+                    AppendLogRaw("#D32F2F", "READ QCN: " + ex.Message);
+                    if (rejected.Count > 0) AppendLogRaw("#964308", "NV status 6 (bad parameter) for " + rejected.Count + " items. First NV ID: " + rejected[0]);
+                }
                 finally
                 {
                     _rightWorkspace.IsEnabled = true;
                     EndOperation(!readComplete);
+                    if (readComplete && rejected.Count > 0)
+                    {
+                        _progressText.Text = "Partial backup";
+                        _progressText.Foreground = B("#964308");
+                    }
+                    if (readComplete) OpenBackupFolder("QCN backup folder", backupFolder);
                 }
                 return;
             }

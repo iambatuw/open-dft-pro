@@ -8,7 +8,7 @@ namespace OpenDFT
     public static class NvBackupService
     {
         public static List<NvRecord> Scan(Func<byte[], byte[]> exchange, int subscription, int maxId,
-            Func<bool> cancelled, Action<int, int> progress)
+            Func<bool> cancelled, Action<int, int> progress, Action<int> rejectedParameter = null)
         {
             if (maxId < 0 || maxId > 65535) throw new ArgumentException("NV limit must be between 0 and 65535.");
             var records = new List<NvRecord>();
@@ -22,8 +22,9 @@ namespace OpenDFT
                 }
                 catch (NvStatusException ex)
                 {
-                    // Only explicitly absent entries may be skipped. Permissions and protocol failures abort.
-                    if (ex.Status != 5 && ex.Status != 8) throw;
+                    // Only callers that can label and document a partial backup may continue on BAD_PARAMETER.
+                    if (ex.Status == 6 && rejectedParameter != null) rejectedParameter(id);
+                    else if (ex.Status != 5 && ex.Status != 8) throw;
                 }
                 if (cancelled()) throw new OperationCanceledException("NV scan cancelled; no complete backup was produced.");
                 progress(id + 1, maxId + 1);
