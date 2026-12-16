@@ -105,7 +105,7 @@ namespace OpenDFT
             return lines;
         }
 
-        private static long TarNumber(byte[] header, int start, int length)
+        internal static long TarNumber(byte[] header, int start, int length)
         {
             long number = 0;
             if (header[start] == 0x80 && length == 12)

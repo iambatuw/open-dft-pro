@@ -20,6 +20,7 @@ namespace OpenDFT
             internal string[] Members;
             internal RecoveryPartition Partition;
             internal string[] BlockPaths;
+            internal string Ext4Mount;
         }
 
         internal static string Label(RecoveryPartition partition)
@@ -68,14 +69,15 @@ namespace OpenDFT
             }
             var profile = ParseProfile(table, serial + "\n" + hardware + "\n" + product, partition);
             if (partition == RecoveryPartition.NVDATA || partition == RecoveryPartition.NVRAM_NVDATA)
-                RequireUnmountedImages(profile);
+                CheckRecoveryMounts(profile);
             return profile;
         }
 
-        private void RequireUnmountedImages(Profile profile)
+        private void CheckRecoveryMounts(Profile profile)
         {
             // Compare kernel device numbers as the mount source may use a different symlink.
             var devices = new HashSet<string>();
+            string ext4Device = null;
             foreach (string block in profile.BlockPaths)
             {
                 string path = Run(5000, "shell", "readlink -f " + block);
@@ -84,14 +86,23 @@ namespace OpenDFT
                 string device = Run(5000, "shell", "cat /sys/class/block/" + Path.GetFileName(path) + "/dev");
                 if (!Regex.IsMatch(device, @"\A[0-9]+:[0-9]+\z") || !devices.Add(device))
                     throw new IOException("Missing or duplicate block device for " + Label(profile.Partition) + ".");
+                if (profile.Ext4Mount != null && Path.GetFileName(block) == "nvdata") ext4Device = device;
             }
             string mounts = Run(5000, "shell", "cat /proc/self/mountinfo");
             if (mounts.Length == 0) throw new IOException("Cannot verify recovery mount status.");
+            bool matchedExt4 = false;
             foreach (var line in mounts.Split('\n'))
             {
                 string[] fields = line.Trim().Split(' ');
                 if (fields.Length < 10 || !Regex.IsMatch(fields[2], @"^[0-9]+:[0-9]+$") || !line.Contains(" - "))
                     throw new IOException("Invalid recovery mount information.");
+                if (!matchedExt4 && fields[2] == ext4Device && fields[3] == "/" && fields[4] == profile.Ext4Mount && line.Contains(" - ext4 "))
+                {
+                    matchedExt4 = true;
+                    continue;
+                }
+                if (profile.Ext4Mount != null && fields[4].StartsWith(profile.Ext4Mount + "/", StringComparison.Ordinal))
+                    throw new IOException("Nested mount inside NVDATA.");
                 if (devices.Contains(fields[2]) || profile.Members.Any(m => fields[4] == "/" + m || fields[4] == "/mnt/vendor/" + m))
                     throw new IOException("Recovery image is mounted at " + fields[4] + ".");
             }
@@ -110,6 +121,7 @@ namespace OpenDFT
                     Targets = ram.Targets.Concat(data.Targets).ToArray(),
                     Members = ram.Members.Concat(data.Members).ToArray(),
                     BlockPaths = ram.BlockPaths.Concat(data.BlockPaths).ToArray(),
+                    Ext4Mount = data.Ext4Mount,
                     Binding = Digest(Encoding.UTF8.GetBytes(ReceiptType(partitionKind) + "\n" + ram.Binding + "\n" + data.Binding))
                 };
             }
@@ -120,11 +132,16 @@ namespace OpenDFT
                 if (partitionKind != RecoveryPartition.NVRAM && partitionKind != RecoveryPartition.NVDATA)
                     throw new ArgumentOutOfRangeException("partitionKind");
                 string name = partitionKind.ToString().ToLowerInvariant();
-                var entries = lines.Where(line => Regex.IsMatch(line, "^/" + name + @"(?:\s|$)")).ToArray();
-                if (entries.Length != 1 || lines.Any(line => Regex.IsMatch(line, @"\bsubpartitionof=/" + name + @"(?:;|\s|$)")))
+                string mount = partitionKind == RecoveryPartition.NVDATA ? @"/(?:mnt/vendor/)?nvdata" : "/nvram";
+                var entries = lines.Where(line => Regex.IsMatch(line, "^" + mount + @"(?:\s|$)")).ToArray();
+                if (entries.Length != 1 || lines.Any(line => Regex.IsMatch(line, @"\bsubpartitionof=" + mount + @"(?:;|\s|$)")))
                     throw new InvalidDataException("No unique standalone " + partitionKind + " image in this recovery.");
                 var fields = new Regex(@"\s+").Split(entries[0], 4);
-                if (fields.Length != 4 || fields[1] != "emmc" ||
+                bool ext4 = fields.Length == 4 && partitionKind == RecoveryPartition.NVDATA && fields[1] == "ext4";
+                // TeamWin Find_Partition_By_Path resolves only the first path component.
+                if (fields[0] != "/" + name)
+                    throw new InvalidDataException("TWRP requires a standalone /" + name + " target. Nested mount paths are unsafe.");
+                if (fields.Length != 4 || (!ext4 && fields[1] != "emmc") ||
                     !Regex.IsMatch(fields[2], @"^/dev/block/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*by-name/" + name + "$") ||
                     !fields[3].StartsWith("flags=", StringComparison.Ordinal) || fields[3].Contains("subpartitionof="))
                     throw new InvalidDataException("TWRP does not declare a supported " + partitionKind + " image backup.");
@@ -132,7 +149,8 @@ namespace OpenDFT
                     .Where(f => f == "backup" || f.StartsWith("backup=", StringComparison.Ordinal)).ToArray();
                 if (flags.Length != 1 || (flags[0] != "backup=1" && flags[0] != "backup"))
                     throw new InvalidDataException("TWRP backup is not enabled for " + partitionKind + ".");
-                return new Profile { Partition = partitionKind, BlockPaths = new[] { fields[2] }, Targets = new[] { name }, Members = new[] { name },
+                return new Profile { Partition = partitionKind, BlockPaths = new[] { fields[2] },
+                    Targets = new[] { name }, Members = new[] { name }, Ext4Mount = ext4 ? fields[0] : null,
                     Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + entries[0])) };
             }
             var roots = lines.Where(line => Regex.IsMatch(line, @"^/efs1?\s") && !line.Contains("subpartitionof=")).ToList();
@@ -203,7 +221,41 @@ namespace OpenDFT
             return h;
         }
 
-        internal static string Inspect(Stream file, Profile profile)
+        static string PeekType(BinaryReader input)
+        {
+            var prefix = input.ReadBytes(24);
+            if (prefix.Length != 24) throw new EndOfStreamException("Incomplete TWRP header.");
+            input.BaseStream.Position -= prefix.Length;
+            return Field(prefix, 8, 16);
+        }
+
+        // TWFN.size describes the filesystem backup estimate. The framed TAR ends at the trailer.
+        static string InspectExt4(BinaryReader input, long size, Func<bool> stop)
+        {
+            const int chunk = 1024 * 1024 - 512;
+            long total = 0;
+            using (var tar = new TwrpTar())
+            using (var md5 = MD5.Create())
+            {
+                while (PeekType(input) == "twdatablock")
+                {
+                    if (stop != null && stop()) throw new OperationCanceledException();
+                    if ((total += chunk) > 512L * 1024 * 1024) throw new InvalidDataException("EXT4 backup too large.");
+                    Header(input, "twdatablock", 24);
+                    byte[] data = input.ReadBytes(chunk);
+                    if (data.Length != chunk) throw new EndOfStreamException("Truncated EXT4 backup.");
+                    md5.TransformBlock(data, 0, data.Length, null, 0);
+                    tar.Append(data);
+                }
+                md5.TransformFinalBlock(new byte[0], 0, 0);
+                var trailer = Header(input, "md5trailer", 24, size);
+                if (!string.Equals(Field(trailer, 32, 40), Hex(md5.Hash), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("EXT4 transport checksum failed.");
+                return "ext4/" + tar.Finish();
+            }
+        }
+
+        internal static string Inspect(Stream file, Profile profile, Func<bool> stop = null)
         {
             file.Position = 0;
             var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -214,12 +266,24 @@ namespace OpenDFT
                     throw new InvalidDataException("Wrong TWRP version or image count.");
                 foreach (string unused in profile.Members)
                 {
-                    byte[] entry = Header(input, "twimage", 40);
+                    bool tar = PeekType(input) == "twfilename";
+                    byte[] entry = Header(input, tar ? "twfilename" : "twimage", 40);
                     long size = BitConverter.ToInt64(entry, 24);
-                    string name = Path.GetFileName(Field(entry, 44, 468));
+                    string fullName = Field(entry, 44, 468);
+                    if (fullName.Contains("\\") || fullName.Split('/').Contains(".."))
+                        throw new InvalidDataException("Invalid recovery filename.");
+                    string name = Path.GetFileName(fullName);
                     string member = name.Split('.')[0];
+                    if (tar)
+                    {
+                        if (profile.Ext4Mount == null || name != "nvdata.ext4.win" || hashes.ContainsKey(member) ||
+                            size < 0 || size > 512L * 1024 * 1024 || BitConverter.ToInt64(entry, 32) != 0)
+                            throw new InvalidDataException("Expected a standalone uncompressed NVDATA EXT4 backup.");
+                        hashes.Add(member, InspectExt4(input, size, stop));
+                        continue;
+                    }
                     // Write_TWIMG leaves the compression field at offset 32 unspecified.
-                    if (size <= 0 || size > 512L * 1024 * 1024 ||
+                    if (size <= 0 || size > 512L * 1024 * 1024 || (profile.Ext4Mount != null && member == "nvdata") ||
                         !profile.Members.Contains(member) || hashes.ContainsKey(member) || name != member + ".emmc.win")
                         throw new InvalidDataException("Unexpected or duplicate recovery image.");
                     using (var md5 = MD5.Create())
@@ -229,6 +293,7 @@ namespace OpenDFT
                         long left = size;
                         while (left > 0)
                         {
+                            if (stop != null && stop()) throw new OperationCanceledException();
                             Header(input, "twdatablock", 24);
                             const int chunk = 1024 * 1024 - 512;
                             byte[] data = input.ReadBytes(chunk);
@@ -326,7 +391,7 @@ namespace OpenDFT
                 string images;
                 using (var file = File.OpenRead(partial))
                 {
-                    images = Inspect(file, profile);
+                    images = Inspect(file, profile, cancelled);
                     var data = Encoding.UTF8.GetBytes(ReceiptType(profile.Partition) + "\n" + profile.Binding + "\n" + ArchiveHash(file, cancelled));
                     var receipt = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
                     using (var bind = new FileStream(path + ".binding", FileMode.CreateNew, FileAccess.Write))
@@ -354,7 +419,7 @@ namespace OpenDFT
             using (var file = File.OpenRead(source))
             {
                 CheckReceipt(file, source, profile.Partition, profile.Binding, cancelled);
-                string expected = Inspect(file, profile);
+                string expected = Inspect(file, profile, cancelled);
                 status("Backing up current " + kind + " before restore...");
                 string before = Path.Combine(folder, "before.ab");
                 string after = Path.Combine(folder, "after.ab");

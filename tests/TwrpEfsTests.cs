@@ -21,7 +21,7 @@ namespace OpenDFT.Tests
         }
 
         static byte[] Archive(byte marker, int size = 4096, RecoveryPartition partition = RecoveryPartition.EFS,
-            byte? dataMarker = null, int? dataSize = null, string[] overrideMembers = null)
+            byte? dataMarker = null, int? dataSize = null, string[] overrideMembers = null, byte[] tar = null, bool compressed = false)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
@@ -34,16 +34,18 @@ namespace OpenDFT.Tests
                 {
                     int length = member == "nvdata" ? dataSize ?? size : size;
                     byte content = member == "nvdata" ? dataMarker ?? marker : marker;
-                    writer.Write(Header("twimage", 40, b =>
+                    bool ext4 = tar != null && member == "nvdata";
+                    writer.Write(Header(ext4 ? "twfilename" : "twimage", 40, b =>
                     {
                         BitConverter.GetBytes((long)length).CopyTo(b, 24);
-                        b[32] = 0x56; // Unused for raw TWRP images.
-                        Encoding.ASCII.GetBytes(member + ".emmc.win").CopyTo(b, 44);
+                        b[32] = ext4 ? (byte)(compressed ? 1 : 0) : (byte)0x56;
+                        Encoding.ASCII.GetBytes(member + (ext4 ? ".ext4.win" : ".emmc.win")).CopyTo(b, 44);
                     }));
                     const int chunk = 1024 * 1024 - 512;
-                    byte[] data = new byte[((length + chunk - 1) / chunk) * chunk];
-                    data[0] = content;
-                    data[length - 1] = content;
+                    int payload = ext4 ? tar.Length : length;
+                    byte[] data = new byte[((payload + chunk - 1) / chunk) * chunk];
+                    if (ext4) tar.CopyTo(data, 0);
+                    else data[0] = data[length - 1] = content;
                     for (int offset = 0; offset < data.Length; offset += chunk)
                     {
                         writer.Write(Header("twdatablock", 24));
@@ -69,6 +71,34 @@ namespace OpenDFT.Tests
             catch (IOException) { return true; }
         }
 
+        static byte[] FileTar(byte[] bytes, string path = "radio/sample", char type = '0', bool reverse = false, int mode = 384)
+        {
+            using (var output = new MemoryStream())
+            {
+                foreach (string name in reverse ? new[] { path, "info" } : new[] { "info", path })
+                {
+                    byte[] header = new byte[512];
+                    byte[] body = name == "info" ? new byte[] { 7 } : bytes;
+                    Encoding.ASCII.GetBytes(name).CopyTo(header, 0);
+                    Encoding.ASCII.GetBytes(Convert.ToString(mode, 8).PadLeft(7, '0')).CopyTo(header, 100);
+                    Encoding.ASCII.GetBytes("0001000").CopyTo(header, 108);
+                    Encoding.ASCII.GetBytes("0001000").CopyTo(header, 116);
+                    Encoding.ASCII.GetBytes(Convert.ToString(body.Length, 8).PadLeft(11, '0')).CopyTo(header, 124);
+                    Encoding.ASCII.GetBytes(reverse ? "00001234567" : "00000000001").CopyTo(header, 136);
+                    Encoding.ASCII.GetBytes("        ").CopyTo(header, 148);
+                    header[156] = (byte)(name == "info" ? '0' : type);
+                    Encoding.ASCII.GetBytes("ustar").CopyTo(header, 257);
+                    Encoding.ASCII.GetBytes(Convert.ToString(header.Sum(b => (int)b), 8).PadLeft(6, '0') + "\0 ").CopyTo(header, 148);
+                    output.Write(header, 0, header.Length);
+                    output.Write(body, 0, body.Length);
+                    int fill = (512 - body.Length % 512) % 512;
+                    output.Write(new byte[fill], 0, fill);
+                }
+                output.Write(new byte[1024], 0, 1024);
+                return output.ToArray();
+            }
+        }
+
         public static void Run(Action<bool, string> check)
         {
             const string nvTable = "/nvram emmc /dev/block/bootdevice/by-name/nvram flags=display=NVRAM;backup=1";
@@ -78,7 +108,47 @@ namespace OpenDFT.Tests
             check(Reject(() => TwrpEfs.ParseProfile(nvTable, "test", pairKind)) &&
                 Reject(() => TwrpEfs.ParseProfile(dataTable, "test", pairKind)), "Combined backup requires both recovery entries");
             check(Reject(() => TwrpEfs.ParseProfile(nvTable, "test", dataKind)), "NVDATA cannot fall back to NVRAM");
-            check(Reject(() => TwrpEfs.ParseProfile(dataTable.Replace("emmc", "ext4"), "test", dataKind)), "NVDATA rejects file-based backups");
+            const string extTable = "/nvdata ext4 /dev/block/by-name/nvdata flags=display=nvdata;backup=1";
+            var extProfile = TwrpEfs.ParseProfile(extTable, "test", dataKind);
+            check(extProfile.Targets.Single() == "nvdata" && extProfile.Ext4Mount == "/nvdata" &&
+                Reject(() => TwrpEfs.ParseProfile("/mnt/vendor" + extTable, "test", dataKind)),
+                "EXT4 requires a top-level NVDATA target for TWRP path resolution");
+            check(Reject(() => TwrpEfs.ParseProfile(extTable.Replace(";backup=1", ""), "test", dataKind)) &&
+                Reject(() => TwrpEfs.ParseProfile(extTable + "\n" + dataTable, "test", dataKind)),
+                "EXT4 rejects missing backup permission or ambiguous NVDATA");
+            var sample = new byte[] { 5, 1, 4, 1 };
+            Func<byte[], string> inspectTar = bytes => TwrpEfs.Inspect(new MemoryStream(Archive(0, 1, dataKind, tar: bytes)), extProfile);
+            string snapshot = inspectTar(FileTar(sample));
+            Func<string, byte[]> withMetadata = text =>
+            {
+                string field = (text.Length + 4) + " " + text + "\n";
+                var ext = FileTar(Encoding.ASCII.GetBytes(field), type: 'x', reverse: true);
+                return ext.Take(1024).Concat(FileTar(sample, reverse: true)).ToArray();
+            };
+            string context = inspectTar(withMetadata("RHT.security.selinux=u:object_r:sample:s0"));
+            check(context != snapshot && context != inspectTar(withMetadata("RHT.security.selinux=u:object_r:other:s0")) &&
+                Reject(() => inspectTar(withMetadata("path=unsafe"))), "EXT4 compares SELinux labels and blocks PAX path overrides");
+            var corruptTransport = Archive(0, 1, dataKind, tar: FileTar(sample));
+            corruptTransport[6 * 512] ^= 1;
+            check(Reject(() => TwrpEfs.Inspect(new MemoryStream(corruptTransport), extProfile)),
+                "EXT4 transport digest rejects a changed file with intact TAR headers");
+            check(snapshot == inspectTar(FileTar(sample, reverse: true)) && snapshot != inspectTar(FileTar(sample, mode: 420)),
+                "EXT4 ignores TAR order and times but checks access mode");
+            check(snapshot != inspectTar(FileTar(new byte[] { 5, 1, 4, 2 })), "EXT4 detects file content changes");
+            check(Reject(() => inspectTar(FileTar(sample, "info/child"))) &&
+                Reject(() => inspectTar(FileTar(sample, "info/child", reverse: true))), "EXT4 rejects files used as directories in either order");
+            check(inspectTar(FileTar(new byte[1100000])).StartsWith("nvdata=ext4/"), "EXT4 TAR spans transport chunks independently of size estimate");
+            check(Reject(() => inspectTar(FileTar(sample, "../wrong"))) && Reject(() => inspectTar(FileTar(sample, type: '2'))) &&
+                Reject(() => inspectTar(FileTar(sample, "info"))), "EXT4 rejects traversal, symlinks and duplicate names");
+            var damaged = FileTar(sample);
+            damaged[0] ^= 1;
+            check(Reject(() => inspectTar(damaged)) && Reject(() => inspectTar(new byte[1024])), "EXT4 rejects broken TAR checksum and empty TAR");
+            check(Reject(() => TwrpEfs.Inspect(new MemoryStream(Archive(1, 20, dataKind, tar: FileTar(sample), compressed: true)), extProfile)) &&
+                Reject(() => TwrpEfs.Inspect(new MemoryStream(Archive(1, 20, dataKind)), extProfile)),
+                "EXT4 blocks compressed streams and raw images");
+            var mixed = TwrpEfs.ParseProfile(nvTable + "\n" + extTable, "test", pairKind);
+            string mixedHashes = TwrpEfs.Inspect(new MemoryStream(Archive(3, 4096, pairKind, tar: FileTar(sample))), mixed);
+            check(mixedHashes.Contains("nvram=4096/") && mixedHashes.Contains(snapshot), "EXT4 NVDATA and raw NVRAM verify together");
             check(Reject(() => TwrpEfs.ParseProfile(dataTable + ";backup=0", "test", dataKind)), "NVDATA rejects conflicting backup flags");
             check(Reject(() => TwrpEfs.ParseProfile(dataTable + ";subpartitionof=/nvram", "test", dataKind)), "NVDATA rejects grouped partitions");
             check(Reject(() => TwrpEfs.ParseProfile(dataTable.Replace("by-name/nvdata", "by-name/nvram"), "test", dataKind)),
@@ -100,6 +170,8 @@ namespace OpenDFT.Tests
             try
             {
                 string uid = "2000", hardware = "TEST-HW1";
+                string extFile = Path.Combine(folder, "simulated-nvdata-sample");
+                int extWrites = 0;
                 byte[] device = Archive(1);
                 byte[] nvDevice = Archive(7, 4096, RecoveryPartition.NVRAM);
                 byte[] dataDevice = Archive(10, 4096, dataKind);
@@ -150,11 +222,24 @@ namespace OpenDFT.Tests
                         File.WriteAllBytes(args[4], nvDevice);
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "nvdata")
-                        File.WriteAllBytes(args[4], dataDevice);
+                    {
+                        if (dataLayout == extTable)
+                        {
+                            var bytes = File.ReadAllBytes(extFile);
+                            File.WriteAllBytes(args[4], Archive(0, bytes.Length, dataKind, tar: FileTar(bytes, reverse: extWrites > 0)));
+                        }
+                        else File.WriteAllBytes(args[4], dataDevice);
+                    }
                     else if (args[2] == "restore")
                     {
                         var incoming = File.ReadAllBytes(args[3]);
-                        if (incoming[24] == 2 && Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
+                        if (Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvdata.ext4.win")
+                        {
+                            // Fixture only. The second regular file follows three TWRP and three TAR blocks.
+                            extWrites++;
+                            if (!ignore) File.WriteAllBytes(extFile, incoming.Skip(6 * 512).Take(sample.Length).ToArray());
+                        }
+                        else if (incoming[24] == 2 && Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
                         {
                             pairRestores++;
                             pairedDevice = partialRestore ? Archive(21, 4096, pairKind, 44, 8192) : incoming;
@@ -193,6 +278,38 @@ namespace OpenDFT.Tests
                     restores == 0 && nvRestores == 0,
                     "NVRAM cannot be used by EFS verify or restore");
                 Func<string, string> nvFolder = name => Directory.CreateDirectory(Path.Combine(folder, "nv-" + name)).FullName;
+                dataLayout = extTable;
+                mountTable = "25 24 179:12 / /nvdata rw - ext4 /dev/alias rw";
+                var ext = recovery.Probe(dataKind);
+                File.WriteAllBytes(extFile, sample);
+                string extSource = Path.Combine(folder, "ext4.ab");
+                recovery.Backup(ext, extSource);
+                File.WriteAllBytes(extFile, new byte[] { 8, 9 });
+                hardware = "TEST-HW2";
+                check(Reject(() => recovery.Restore(recovery.Probe(dataKind), extSource, nvFolder("ext-other"), s => {})) &&
+                    extWrites == 0, "EXT4 rejects another device before writing");
+                hardware = "TEST-HW1";
+                string extSaved = nvFolder("ext-saved");
+                check(recovery.Restore(ext, extSource, extSaved, s => {}) && extWrites == 1 &&
+                    File.ReadAllBytes(extFile).SequenceEqual(sample) &&
+                    TwrpEfs.VerifyBackup(Path.Combine(extSaved, "before.ab"), () => false, dataKind) > 0 &&
+                    TwrpEfs.VerifyBackup(Path.Combine(extSaved, "after.ab"), () => false, dataKind) > 0,
+                    "EXT4 disk-backed simulated restore replaces file, re-reads content and verifies both copies");
+                check(!recovery.Restore(ext, extSource, nvFolder("ext-same"), s => {}) && extWrites == 1,
+                    "EXT4 unchanged content skips writes despite different TAR order");
+                File.WriteAllBytes(extFile, new byte[] { 6, 6, 6, 6 });
+                ignore = true;
+                check(Reject(() => recovery.Restore(ext, extSource, nvFolder("ext-ignored"), s => {})) && extWrites == 2,
+                    "EXT4 rejects simulated success if recovery did not change the file");
+                ignore = false;
+                mountTable += "\n26 25 179:13 / /nvdata/other rw - ext4 /dev/other rw";
+                check(Reject(() => recovery.Probe(dataKind)), "EXT4 rejects nested mounts");
+                mountTable = "25 24 179:13 / /nvdata rw - ext4 /dev/other rw";
+                check(Reject(() => recovery.Probe(dataKind)), "EXT4 rejects a different mounted device on the target path");
+                dataLayout = dataTable;
+                mountTable = unmounted;
+                check(Reject(() => recovery.Restore(recovery.Probe(dataKind), extSource, nvFolder("ext-raw"), s => {})) &&
+                    extWrites == 2 && dataRestores == 0, "EXT4 receipt cannot restore to a raw partition");
                 var pair = recovery.Probe(pairKind);
                 string pairPath = Path.Combine(folder, "nvram_nvdata.ab");
                 var bothImages = recovery.Backup(pair, pairPath);

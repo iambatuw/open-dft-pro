@@ -1193,11 +1193,11 @@ namespace OpenDFT
             _radioOps["nvram_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone NVRAM image.";
             _radioOps["nvram_restore"].ToolTip = "Restore this phone's OpenDFT NVRAM .ab and .binding in TWRP. A recovery copy is saved first.";
             _radioOps["nvram_verify"].ToolTip = "Check the .ab and .binding files on this PC without connecting a phone.";
-            _radioOps["nvdata_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone, unmounted NVDATA image.";
+            _radioOps["nvdata_backup"].ToolTip = "Requires root ADB in TWRP and a standalone NVDATA image or uncompressed EXT4 file backup.";
             _radioOps["nvdata_restore"].ToolTip = "Restore this phone's NVDATA from its OpenDFT .ab and .binding files. A recovery copy is saved first.";
             _radioOps["nvdata_verify"].ToolTip = _radioOps["nvram_verify"].ToolTip;
-            _radioOps["nvpair_backup"].ToolTip = "Save both unmounted partitions in one TWRP archive.";
-            _radioOps["nvpair_restore"].ToolTip = "Restore both images from one same-device archive. Saves a recovery copy first.";
+            _radioOps["nvpair_backup"].ToolTip = "Save NVRAM and NVDATA together. Supports raw images and uncompressed EXT4 NVDATA.";
+            _radioOps["nvpair_restore"].ToolTip = "Restore both partitions from one same-device archive. Saves a recovery copy first.";
             _radioOps["nvpair_verify"].ToolTip = _radioOps["nvram_verify"].ToolTip;
             Action updateServices = () =>
             {
@@ -2609,11 +2609,14 @@ namespace OpenDFT
                 var profile = await Task.Run(() => recovery.Probe(partition));
                 string members = string.Join(", ", profile.Members);
                 AppendLogField("TWRP " + kind, members);
+                if (profile.Ext4Mount != null) AppendLogField("NVDATA", "EXT4 (TAR) " + profile.Ext4Mount);
                 string notice = restore
                     ? "Restore this phone's " + kind + " from " + source + "?\nOpenDFT will save an unencrypted recovery copy first. An interrupted restore may disable cellular service. Keep the phone connected until verification finishes."
                     : "Save an unencrypted " + kind + " backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
                 if (restore && partition == RecoveryPartition.NVRAM_NVDATA)
-                    notice += "\nBoth images will be restored. An interruption can leave only one partition updated.";
+                    notice += "\nBoth partitions will be restored. An interruption can leave only one partition updated.";
+                if (restore && profile.Ext4Mount != null)
+                    notice += "\nTWRP may erase current NVDATA files before restoring the EXT4 backup. Verification compares files and permissions.";
                 if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\nPartitions: " + members, title,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
