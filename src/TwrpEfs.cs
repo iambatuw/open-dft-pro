@@ -8,18 +8,23 @@ using System.Text.RegularExpressions;
 
 namespace OpenDFT
 {
-    internal enum RecoveryPartition { EFS, NVRAM, NVDATA }
+    internal enum RecoveryPartition { EFS, NVRAM, NVDATA, NVRAM_NVDATA }
 
     // Only TWRP's own host backup/restore protocol. Never infer a block path from a model.
     internal sealed class TwrpEfs
     {
         internal sealed class Profile
         {
-            internal string Target;
+            internal string[] Targets;
             internal string Binding;
             internal string[] Members;
             internal RecoveryPartition Partition;
-            internal string BlockPath;
+            internal string[] BlockPaths;
+        }
+
+        internal static string Label(RecoveryPartition partition)
+        {
+            return partition == RecoveryPartition.NVRAM_NVDATA ? "NVRAM + NVDATA" : partition.ToString();
         }
 
         readonly Func<string[], int, ActionResult> run;
@@ -62,32 +67,52 @@ namespace OpenDFT
                 if (flags.Length != 0) table += "\n" + flags;
             }
             var profile = ParseProfile(table, serial + "\n" + hardware + "\n" + product, partition);
-            if (partition == RecoveryPartition.NVDATA) RequireUnmountedNvdata(profile);
+            if (partition == RecoveryPartition.NVDATA || partition == RecoveryPartition.NVRAM_NVDATA)
+                RequireUnmountedImages(profile);
             return profile;
         }
 
-        private void RequireUnmountedNvdata(Profile profile)
+        private void RequireUnmountedImages(Profile profile)
         {
             // Compare kernel device numbers as the mount source may use a different symlink.
-            string path = Run(5000, "shell", "readlink -f " + profile.BlockPath);
-            if (!Regex.IsMatch(path, @"\A/dev/block/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z"))
-                throw new IOException("Cannot resolve the NVDATA block device in recovery.");
-            string device = Run(5000, "shell", "cat /sys/class/block/" + Path.GetFileName(path) + "/dev");
+            var devices = new HashSet<string>();
+            foreach (string block in profile.BlockPaths)
+            {
+                string path = Run(5000, "shell", "readlink -f " + block);
+                if (!Regex.IsMatch(path, @"\A/dev/block/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z"))
+                    throw new IOException("Cannot resolve the recovery block device for " + Path.GetFileName(block) + ".");
+                string device = Run(5000, "shell", "cat /sys/class/block/" + Path.GetFileName(path) + "/dev");
+                if (!Regex.IsMatch(device, @"\A[0-9]+:[0-9]+\z") || !devices.Add(device))
+                    throw new IOException("Missing or duplicate block device for " + Label(profile.Partition) + ".");
+            }
             string mounts = Run(5000, "shell", "cat /proc/self/mountinfo");
-            if (!Regex.IsMatch(device, @"\A[0-9]+:[0-9]+\z") || mounts.Length == 0)
-                throw new IOException("Cannot verify NVDATA mount status.");
+            if (mounts.Length == 0) throw new IOException("Cannot verify recovery mount status.");
             foreach (var line in mounts.Split('\n'))
             {
                 string[] fields = line.Trim().Split(' ');
                 if (fields.Length < 10 || !Regex.IsMatch(fields[2], @"^[0-9]+:[0-9]+$") || !line.Contains(" - "))
                     throw new IOException("Invalid recovery mount information.");
-                if (fields[2] == device || fields[4] == "/nvdata" || fields[4] == "/mnt/vendor/nvdata")
-                    throw new IOException("NVDATA is mounted. Recovery must provide an unmounted image.");
+                if (devices.Contains(fields[2]) || profile.Members.Any(m => fields[4] == "/" + m || fields[4] == "/mnt/vendor/" + m))
+                    throw new IOException("Recovery image is mounted at " + fields[4] + ".");
             }
         }
 
         internal static Profile ParseProfile(string table, string device, RecoveryPartition partitionKind = RecoveryPartition.EFS)
         {
+            if (partitionKind == RecoveryPartition.NVRAM_NVDATA)
+            {
+                // Use one identity and one recovery table for the two independent image definitions.
+                var ram = ParseProfile(table, device, RecoveryPartition.NVRAM);
+                var data = ParseProfile(table, device, RecoveryPartition.NVDATA);
+                return new Profile
+                {
+                    Partition = partitionKind,
+                    Targets = ram.Targets.Concat(data.Targets).ToArray(),
+                    Members = ram.Members.Concat(data.Members).ToArray(),
+                    BlockPaths = ram.BlockPaths.Concat(data.BlockPaths).ToArray(),
+                    Binding = Digest(Encoding.UTF8.GetBytes(ReceiptType(partitionKind) + "\n" + ram.Binding + "\n" + data.Binding))
+                };
+            }
             var lines = table.Split('\n').Select(line => line.Split('#')[0].Trim()).Where(line => line.Length > 0).ToList();
             if (partitionKind != RecoveryPartition.EFS)
             {
@@ -107,7 +132,7 @@ namespace OpenDFT
                     .Where(f => f == "backup" || f.StartsWith("backup=", StringComparison.Ordinal)).ToArray();
                 if (flags.Length != 1 || (flags[0] != "backup=1" && flags[0] != "backup"))
                     throw new InvalidDataException("TWRP backup is not enabled for " + partitionKind + ".");
-                return new Profile { Partition = partitionKind, BlockPath = fields[2], Target = name, Members = new[] { name },
+                return new Profile { Partition = partitionKind, BlockPaths = new[] { fields[2] }, Targets = new[] { name }, Members = new[] { name },
                     Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + entries[0])) };
             }
             var roots = lines.Where(line => Regex.IsMatch(line, @"^/efs1?\s") && !line.Contains("subpartitionof=")).ToList();
@@ -134,7 +159,7 @@ namespace OpenDFT
             if ((target == "/efs1" && !names.Contains("efs2")) ||
                 (target == "/efs" && names.Count != 1))
                 throw new InvalidDataException("Incomplete or ambiguous EFS group.");
-            return new Profile { Target = target.Substring(1), Members = names.OrderBy(n => n).ToArray(),
+            return new Profile { Targets = new[] { target.Substring(1) }, Members = names.OrderBy(n => n).ToArray(),
                 Binding = Digest(Encoding.UTF8.GetBytes(device + "\n" + string.Join("\n", group))) };
         }
 
@@ -295,7 +320,8 @@ namespace OpenDFT
             bool createdBinding = false, published = false;
             try
             {
-                Run(300000, "backup", "-f", partial, "--twrp", profile.Target);
+                var args = new[] { "backup", "-f", partial, "--twrp" }.Concat(profile.Targets).ToArray();
+                Run(300000 * profile.Targets.Length, args);
                 if (Probe(profile.Partition).Binding != profile.Binding) throw new IOException("Device or partition layout changed during backup.");
                 string images;
                 using (var file = File.OpenRead(partial))
@@ -324,7 +350,7 @@ namespace OpenDFT
 
         internal bool Restore(Profile profile, string source, string folder, Action<string> status, Action beginWrite = null)
         {
-            string kind = profile.Partition.ToString();
+            string kind = Label(profile.Partition);
             using (var file = File.OpenRead(source))
             {
                 CheckReceipt(file, source, profile.Partition, profile.Binding, cancelled);
@@ -349,10 +375,14 @@ namespace OpenDFT
                 if (cancelled()) throw new OperationCanceledException();
                 try
                 {
-                    Run(300000, "restore", source);
+                    Run(300000 * profile.Targets.Length, "restore", source);
                     status("Checking " + kind + " against a fresh recovery backup...");
-                    if (Backup(profile, after) != expected)
-                        throw new IOException(kind + " read-back mismatch.");
+                    string actual = Backup(profile, after);
+                    if (actual != expected)
+                    {
+                        var differing = expected.Split('\n').Except(actual.Split('\n')).Select(x => x.Split('=')[0]);
+                        throw new IOException("Read-back mismatch for " + string.Join(", ", differing) + ".");
+                    }
                     return true;
                 }
                 catch (Exception ex)

@@ -1172,6 +1172,13 @@ namespace OpenDFT
                 Tuple.Create("adb_parts", "Mounted Storage (ADB)"),
                 Tuple.Create("fb_parts", "Partition Manager (Fastboot)"),
                 Tuple.Create("fb_slots", "Slot Status (Fastboot)"),
+                Tuple.Create("adb_reb_rec", "Reboot Recovery"),
+                Tuple.Create("adb_reb_bl", "Reboot Bootloader"),
+                Tuple.Create("adb_shot", "Capture Screenshot"),
+                Tuple.Create("adb_logcat", "Logcat Crash Errors"),
+                Tuple.Create("nvpair_backup", "Backup NVRAM + NVDATA"),
+                Tuple.Create("nvpair_restore", "Restore NVRAM + NVDATA"),
+                Tuple.Create("nvpair_verify", "Verify NVRAM + NVDATA"),
                 Tuple.Create("nvram_backup", "Backup NVRAM (TWRP)"),
                 Tuple.Create("nvram_restore", "Restore NVRAM (TWRP)"),
                 Tuple.Create("nvram_verify", "Verify NVRAM Backup"),
@@ -1181,11 +1188,7 @@ namespace OpenDFT
                 Tuple.Create("adb_dis_upd", "Disable Update (Xiaomi)"),
                 Tuple.Create("adb_en_upd", "Enable Update (Xiaomi)"),
                 Tuple.Create("fb_slot_a", "Set Slot (A)"),
-                Tuple.Create("fb_slot_b", "Set Slot (B)"),
-                Tuple.Create("adb_reb_rec", "Reboot Recovery"),
-                Tuple.Create("adb_reb_bl", "Reboot Bootloader"),
-                Tuple.Create("adb_shot", "Capture Screenshot"),
-                Tuple.Create("adb_logcat", "Logcat Crash Errors")
+                Tuple.Create("fb_slot_b", "Set Slot (B)")
             }));
             _radioOps["nvram_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone NVRAM image.";
             _radioOps["nvram_restore"].ToolTip = "Restore this phone's OpenDFT NVRAM .ab and .binding in TWRP. A recovery copy is saved first.";
@@ -1193,6 +1196,9 @@ namespace OpenDFT
             _radioOps["nvdata_backup"].ToolTip = "Requires a rooted TWRP recovery with a standalone, unmounted NVDATA image.";
             _radioOps["nvdata_restore"].ToolTip = "Restore this phone's NVDATA from its OpenDFT .ab and .binding files. A recovery copy is saved first.";
             _radioOps["nvdata_verify"].ToolTip = _radioOps["nvram_verify"].ToolTip;
+            _radioOps["nvpair_backup"].ToolTip = "Save both unmounted partitions in one TWRP archive.";
+            _radioOps["nvpair_restore"].ToolTip = "Restore both images from one same-device archive. Saves a recovery copy first.";
+            _radioOps["nvpair_verify"].ToolTip = _radioOps["nvram_verify"].ToolTip;
             Action updateServices = () =>
             {
                 var model = mtkCombo.SelectedItem as DeviceModelSpec;
@@ -2094,6 +2100,9 @@ namespace OpenDFT
                 case "nvdata_backup": await RecoveryImageAsync(false, RecoveryPartition.NVDATA); break;
                 case "nvdata_restore": await RecoveryImageAsync(true, RecoveryPartition.NVDATA); break;
                 case "nvdata_verify": await VerifyRecoveryBackupAsync(RecoveryPartition.NVDATA); break;
+                case "nvpair_backup": await RecoveryImageAsync(false, RecoveryPartition.NVRAM_NVDATA); break;
+                case "nvpair_restore": await RecoveryImageAsync(true, RecoveryPartition.NVRAM_NVDATA); break;
+                case "nvpair_verify": await VerifyRecoveryBackupAsync(RecoveryPartition.NVRAM_NVDATA); break;
                 case "qcn_inspect": await InspectBackupAsync(false); break;
                 case "open_backups": ShowBackups(); break;
                 case "adb_props": await ExportDiagnosticSnapshotAsync(); break;
@@ -2545,7 +2554,7 @@ namespace OpenDFT
         private async Task VerifyRecoveryBackupAsync(RecoveryPartition partition = RecoveryPartition.EFS)
         {
             if (_isBusy || _isScanning) return;
-            string kind = partition.ToString();
+            string kind = TwrpEfs.Label(partition);
             var dialog = new OpenFileDialog { Title = "Verify " + kind + " Backup", Filter = "OpenDFT TWRP " + kind + " (*.ab)|*.ab" };
             if (Directory.Exists(BackupRoot)) dialog.InitialDirectory = BackupRoot;
             if (dialog.ShowDialog(this) != true || _isBusy || _isScanning) return;
@@ -2573,7 +2582,8 @@ namespace OpenDFT
                 AppendLog("#D32F2F", "Select an ADB device in TWRP recovery with root access.");
                 return;
             }
-            string kind = partition.ToString();
+            string kind = TwrpEfs.Label(partition);
+            string fileStem = partition.ToString().ToLowerInvariant();
             string title = (restore ? "Restore " : "Backup ") + kind;
             string source = null;
             if (restore)
@@ -2602,14 +2612,16 @@ namespace OpenDFT
                 string notice = restore
                     ? "Restore this phone's " + kind + " from " + source + "?\nOpenDFT will save an unencrypted recovery copy first. An interrupted restore may disable cellular service. Keep the phone connected until verification finishes."
                     : "Save an unencrypted " + kind + " backup to Documents\\OpenDFT\\Backups? Keep the archive and .binding file private and together.";
-                if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\n" + kind + ": " + members, title,
+                if (restore && partition == RecoveryPartition.NVRAM_NVDATA)
+                    notice += "\nBoth images will be restored. An interruption can leave only one partition updated.";
+                if (MessageBox.Show(this, notice + "\n\nDevice: " + serial + "\nPartitions: " + members, title,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
                     _service.CancelCurrentOperation();
                     return;
                 }
                 if (_service.IsCancelled) throw new OperationCanceledException();
-                folder = CreateBackupFolder("TWRP", kind.ToLowerInvariant() + (restore ? "_restore" : ""));
+                folder = CreateBackupFolder("TWRP", fileStem + (restore ? "_restore" : ""));
                 if (restore)
                 {
                     bool changed = await Task.Run(() => recovery.Restore(profile, source, folder,
@@ -2625,7 +2637,7 @@ namespace OpenDFT
                 }
                 else
                 {
-                    string path = Path.Combine(folder, kind.ToLowerInvariant() + ".ab");
+                    string path = Path.Combine(folder, fileStem + ".ab");
                     await Task.Run(() => recovery.Backup(profile, path));
                     AppendLogRaw("#1B8A5A", "TWRP " + kind + " backup verified. Keep both files together.");
                 }

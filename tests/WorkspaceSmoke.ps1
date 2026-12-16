@@ -204,6 +204,17 @@ try {
             if ($ops['nvram_restore'].IsChecked) { throw 'NVDATA selection retained NVRAM restore' }
             Test-OfflineButton $groups[$groups.Count-2].Content.Children[1] 'Start' 'TWRP recovery'
         }
+        foreach ($action in 'backup','restore','verify') {
+            $choice = $ops["nvpair_$action"]
+            if (!$choice -or $choice.IsChecked -or $choice.Content -ne "$action NVRAM + NVDATA") {
+                throw "Missing or preselected combined $action in $brand"
+            }
+            $choice.IsChecked = $true
+            if ($ops['nvdata_restore'].IsChecked -or $ops['nvram_restore'].IsChecked) { throw 'Combined choice retained single restore' }
+            if ($action -ne 'verify') {
+                Test-OfflineButton $groups[$groups.Count-2].Content.Children[1] 'Start' 'TWRP recovery'
+            }
+        }
     }
     foreach ($brand in 'Xiaomi','GooglePixel') {
         $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]$brand)

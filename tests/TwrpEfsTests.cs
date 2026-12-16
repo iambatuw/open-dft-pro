@@ -20,25 +20,30 @@ namespace OpenDFT.Tests
             return bytes;
         }
 
-        static byte[] Archive(byte marker, int size = 4096, RecoveryPartition partition = RecoveryPartition.EFS)
+        static byte[] Archive(byte marker, int size = 4096, RecoveryPartition partition = RecoveryPartition.EFS,
+            byte? dataMarker = null, int? dataSize = null, string[] overrideMembers = null)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
-                var members = partition == RecoveryPartition.EFS ? new[] { "efs1", "efs2" } : new[] { partition.ToString().ToLowerInvariant() };
+                var members = overrideMembers ?? (partition == RecoveryPartition.EFS ? new[] { "efs1", "efs2" } :
+                    partition == RecoveryPartition.NVRAM_NVDATA ? new[] { "nvram", "nvdata" } :
+                    new[] { partition.ToString().ToLowerInvariant() });
                 writer.Write(Header("twstreamheader", 40, b => { b[24] = (byte)members.Length; b[32] = 3; }));
                 foreach (var member in members)
                 {
+                    int length = member == "nvdata" ? dataSize ?? size : size;
+                    byte content = member == "nvdata" ? dataMarker ?? marker : marker;
                     writer.Write(Header("twimage", 40, b =>
                     {
-                        BitConverter.GetBytes((long)size).CopyTo(b, 24);
+                        BitConverter.GetBytes((long)length).CopyTo(b, 24);
                         b[32] = 0x56; // Unused for raw TWRP images.
                         Encoding.ASCII.GetBytes(member + ".emmc.win").CopyTo(b, 44);
                     }));
                     const int chunk = 1024 * 1024 - 512;
-                    byte[] data = new byte[((size + chunk - 1) / chunk) * chunk];
-                    data[0] = marker;
-                    data[size - 1] = marker;
+                    byte[] data = new byte[((length + chunk - 1) / chunk) * chunk];
+                    data[0] = content;
+                    data[length - 1] = content;
                     for (int offset = 0; offset < data.Length; offset += chunk)
                     {
                         writer.Write(Header("twdatablock", 24));
@@ -48,7 +53,7 @@ namespace OpenDFT.Tests
                     {
                         var digest = BitConverter.ToString(hash.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
                         var trailer = Header("md5trailer", 24, b => Encoding.ASCII.GetBytes(digest).CopyTo(b, 32));
-                        BitConverter.GetBytes(TwrpEfs.Crc(trailer.Concat(BitConverter.GetBytes((long)size)).ToArray())).CopyTo(trailer, 28);
+                        BitConverter.GetBytes(TwrpEfs.Crc(trailer.Concat(BitConverter.GetBytes((long)length)).ToArray())).CopyTo(trailer, 28);
                         writer.Write(trailer);
                     }
                 }
@@ -69,6 +74,9 @@ namespace OpenDFT.Tests
             const string nvTable = "/nvram emmc /dev/block/bootdevice/by-name/nvram flags=display=NVRAM;backup=1";
             const string dataTable = "/nvdata emmc /dev/block/by-name/nvdata flags=display=nvdata;backup";
             const RecoveryPartition dataKind = RecoveryPartition.NVDATA;
+            const RecoveryPartition pairKind = RecoveryPartition.NVRAM_NVDATA;
+            check(Reject(() => TwrpEfs.ParseProfile(nvTable, "test", pairKind)) &&
+                Reject(() => TwrpEfs.ParseProfile(dataTable, "test", pairKind)), "Combined backup requires both recovery entries");
             check(Reject(() => TwrpEfs.ParseProfile(nvTable, "test", dataKind)), "NVDATA cannot fall back to NVRAM");
             check(Reject(() => TwrpEfs.ParseProfile(dataTable.Replace("emmc", "ext4"), "test", dataKind)), "NVDATA rejects file-based backups");
             check(Reject(() => TwrpEfs.ParseProfile(dataTable + ";backup=0", "test", dataKind)), "NVDATA rejects conflicting backup flags");
@@ -95,6 +103,9 @@ namespace OpenDFT.Tests
                 byte[] device = Archive(1);
                 byte[] nvDevice = Archive(7, 4096, RecoveryPartition.NVRAM);
                 byte[] dataDevice = Archive(10, 4096, dataKind);
+                byte[] pairedDevice = Archive(21, 4096, pairKind, 22, 8192);
+                int pairBackups = 0, pairRestores = 0;
+                bool duplicateBlock = false, partialRestore = false;
                 const string unmounted = "24 1 0:1 / / rw - rootfs rootfs rw";
                 string mountTable = unmounted, dataLayout = dataTable;
                 int dataRestores = 0;
@@ -115,6 +126,8 @@ namespace OpenDFT.Tests
                         else if (args[3].Contains("ro.product.device")) ok.Stdout = "test";
                         else if (args[3].Contains("fstab")) ok.Stdout = Fstab + "\n" + nvLayout;
                         else if (args[3].Contains("/etc/twrp.flags")) ok.Stdout = dataLayout;
+                        else if (args[3] == "readlink -f /dev/block/bootdevice/by-name/nvram") ok.Stdout = "/dev/block/mmcblk0p11";
+                        else if (args[3] == "cat /sys/class/block/mmcblk0p11/dev") ok.Stdout = duplicateBlock ? "179:12" : "179:11";
                         else if (args[3] == "readlink -f /dev/block/by-name/nvdata") ok.Stdout = "/dev/block/mmcblk0p12";
                         else if (args[3] == "cat /sys/class/block/mmcblk0p12/dev") ok.Stdout = "179:12";
                         else if (args[3] == "cat /proc/self/mountinfo") ok.Stdout = mountTable;
@@ -124,6 +137,12 @@ namespace OpenDFT.Tests
                     {
                         File.WriteAllBytes(args[4], device);
                         if (swapDuringBackup) hardware = "TEST-HW2";
+                    }
+                    else if (args[2] == "backup" && args.Length == 8 && args[3] == "-f" &&
+                        args[5] == "--twrp" && args[6] == "nvram" && args[7] == "nvdata")
+                    {
+                        pairBackups++;
+                        File.WriteAllBytes(args[4], pairedDevice);
                     }
                     else if (args[2] == "backup" && args[3] == "-f" && args[5] == "--twrp" && args[6] == "nvram")
                     {
@@ -135,7 +154,12 @@ namespace OpenDFT.Tests
                     else if (args[2] == "restore")
                     {
                         var incoming = File.ReadAllBytes(args[3]);
-                        if (Encoding.ASCII.GetString(incoming, 512 + 44, 16) == "nvdata.emmc.win\0")
+                        if (incoming[24] == 2 && Encoding.ASCII.GetString(incoming, 512 + 44, 15) == "nvram.emmc.win\0")
+                        {
+                            pairRestores++;
+                            pairedDevice = partialRestore ? Archive(21, 4096, pairKind, 44, 8192) : incoming;
+                        }
+                        else if (Encoding.ASCII.GetString(incoming, 512 + 44, 16) == "nvdata.emmc.win\0")
                         {
                             dataRestores++;
                             if (!ignore) dataDevice = incoming;
@@ -169,6 +193,60 @@ namespace OpenDFT.Tests
                     restores == 0 && nvRestores == 0,
                     "NVRAM cannot be used by EFS verify or restore");
                 Func<string, string> nvFolder = name => Directory.CreateDirectory(Path.Combine(folder, "nv-" + name)).FullName;
+                var pair = recovery.Probe(pairKind);
+                string pairPath = Path.Combine(folder, "nvram_nvdata.ab");
+                var bothImages = recovery.Backup(pair, pairPath);
+                check(pairBackups == 1 && bothImages.Contains("nvram=4096/") && bothImages.Contains("nvdata=8192/") &&
+                    TwrpEfs.VerifyBackup(pairPath, () => false, pairKind) == pairedDevice.Length,
+                    "Combined backup uses one TWRP request and one verified archive with two images");
+                check(Reject(() => recovery.Restore(pair, nvPath, nvFolder("single-as-pair"), s => {})) &&
+                    Reject(() => recovery.Restore(nv, pairPath, nvFolder("pair-as-single"), s => {})) &&
+                    Reject(() => TwrpEfs.VerifyBackup(pairPath, () => false, dataKind)) && pairRestores == 0,
+                    "Combined receipts remain separate from individual backups");
+                duplicateBlock = true;
+                check(Reject(() => recovery.Probe(pairKind)), "Combined backup rejects two aliases of one block device");
+                duplicateBlock = false;
+                mountTable = "25 24 179:11 / /other rw - ext4 /dev/alias rw";
+                check(Reject(() => recovery.Probe(pairKind)), "Combined backup detects mounted NVRAM");
+                mountTable = unmounted;
+                hardware = "TEST-HW2";
+                check(Reject(() => recovery.Restore(recovery.Probe(pairKind), pairPath, nvFolder("foreign-pair"), s => {})) &&
+                    pairRestores == 0 && pairBackups == 1, "Combined restore rejects another device before creating a rollback");
+                hardware = "TEST-HW1";
+                check(!recovery.Restore(pair, pairPath, nvFolder("same-pair"), s => {}) && pairRestores == 0,
+                    "Combined restore skips identical images");
+                pairedDevice = Archive(23, 4096, pairKind, 24, 4096);
+                check(Reject(() => recovery.Restore(pair, pairPath, nvFolder("wrong-size-pair"), s => {})) && pairRestores == 0,
+                    "Combined restore blocks second image size mismatch before writing either");
+                string incomplete = Path.Combine(folder, "incomplete.ab");
+                pairedDevice = nvDevice;
+                check(Reject(() => recovery.Backup(pair, incomplete)) && !File.Exists(incomplete) &&
+                    !File.Exists(incomplete + ".binding") && !File.Exists(incomplete + ".partial"),
+                    "Combined backup never publishes a partial archive");
+                pairedDevice = Archive(23, 4096, pairKind, overrideMembers: new[] { "nvram", "nvram" });
+                check(Reject(() => recovery.Backup(pair, incomplete)), "Combined backup rejects duplicate members");
+                pairedDevice = Archive(23, 4096, pairKind, 24, 8192);
+                var originalPair = pairedDevice;
+                string savedPair = nvFolder("saved-pair");
+                int previousBackups = pairBackups;
+                check(recovery.Restore(pair, pairPath, savedPair, s => {}) && pairRestores == 1 && pairBackups == previousBackups + 2 &&
+                    File.ReadAllBytes(Path.Combine(savedPair, "before.ab")).SequenceEqual(originalPair) &&
+                    File.ReadAllBytes(Path.Combine(savedPair, "after.ab")).SequenceEqual(File.ReadAllBytes(pairPath)),
+                    "Combined restore uses one write between verified before and after backups");
+                check(recovery.Restore(pair, Path.Combine(savedPair, "before.ab"), nvFolder("pair-revert"), s => {}) &&
+                    pairedDevice.SequenceEqual(originalPair), "Combined rollback restores both prior images");
+                partialRestore = true;
+                string partial = nvFolder("pair-partial");
+                bool detected = false;
+                try { recovery.Restore(pair, pairPath, partial, s => {}); }
+                catch (IOException ex) { detected = ex.Message.Contains("mismatch for nvdata"); }
+                check(detected && pairRestores == 3 &&
+                    TwrpEfs.VerifyBackup(Path.Combine(partial, "before.ab"), () => false, pairKind) == originalPair.Length,
+                    "Combined restore reports second image mismatch, retains recovery copy and never retries");
+                partialRestore = false;
+                using (var file = File.OpenWrite(pairPath)) { file.Position = file.Length - 1; file.WriteByte(1); }
+                check(Reject(() => recovery.Restore(pair, pairPath, nvFolder("changed-pair"), s => {})) &&
+                    pairRestores == 3 && nvRestores == 0 && dataRestores == 0, "Combined restore blocks tampered input");
                 var data = recovery.Probe(dataKind);
                 string dataPath = Path.Combine(folder, "nvdata.ab");
                 check(recovery.Backup(data, dataPath).StartsWith("nvdata=4096/") &&
