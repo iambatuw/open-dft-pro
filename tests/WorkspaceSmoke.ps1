@@ -343,7 +343,7 @@ try {
     if ($mi.Children[2].Visibility -ne 'Collapsed') { throw 'ZIP picker visible for reboot' }
     $qcn = $type.GetMethod('BuildNestedQcnToolView',$flags).Invoke($window,@())
     $options = $qcn.Content.Children[0].Children
-    if (($options[3].Items -join ',') -ne 'Default,SIM 1,SIM 2') { throw 'Unexpected QCN profile labels' }
+    if (($options[3].Items -join ',') -ne 'Default,NV 1,NV 2') { throw 'Unexpected QCN profile labels' }
     $options[2].IsChecked = $true
     if ($options[1].IsChecked) { throw 'Overlapping QCN filters' }
     $options[1].IsChecked = $true

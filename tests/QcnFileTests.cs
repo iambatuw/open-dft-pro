@@ -132,6 +132,24 @@ namespace OpenDFT.Tests
                 catch (NvStatusException ex) { scanAbortedOnPerm = ex.Status == 7; }
                 assert(scanAbortedOnPerm, "NvBackupService.Scan aborts on permission error (status 7)");
                 var skipped = new List<int>();
+                var commandErrors = new List<int>();
+                var legacy = DiagNvSession.Request(22, -1, false, null);
+                byte[] echo = new byte[] { 0x14 }.Concat(legacy.Take(3)).ToArray();
+                assert(Rejects<DiagParameterException>(() => DiagNvSession.CheckRejection(legacy, echo)),
+                    "A matching bad parameter echo identifies the read item");
+                DiagNvSession.CheckRejection(DiagNvSession.Request(23, -1, false, null), echo);
+                var indexedRequest = DiagNvSession.Request(22, 0, false, null);
+                var indexedEcho = new byte[] { 0x14 }.Concat(indexedRequest.Take(8)).ToArray();
+                DiagNvSession.CheckRejection(DiagNvSession.Request(22, 1, false, null), indexedEcho);
+                assert(Rejects<DiagParameterException>(() => DiagNvSession.CheckRejection(indexedRequest, indexedEcho)),
+                    "Indexed rejection must match the current array");
+                foreach (var invalid in new[] { echo.Take(2).ToArray(), echo.Take(3).ToArray(), new byte[] { 0x42, 0x26, 22, 0 } })
+                {
+                    bool stopped = false;
+                    try { DiagNvSession.CheckRejection(legacy, invalid); }
+                    catch (IOException ex) { stopped = !(ex is DiagParameterException); }
+                    assert(stopped, "Short or protected error responses stop the scan");
+                }
                 Func<byte[], byte[]> missingParameter = req =>
                 {
                     var reply = (byte[])req.Clone();
@@ -150,6 +168,15 @@ namespace OpenDFT.Tests
                     -1, 2, () => false, (a,b) => { }, skipped.Add);
                 assert(skipped.SequenceEqual(new[] { 1 }) && partialRecords.Select(r => (int)r.Item).SequenceEqual(new[] { 0, 2 }),
                     "Good records on both sides of a bad parameter are retained without placeholders");
+                skipped.Clear();
+                var mixedRead = NvBackupService.Scan(req =>
+                {
+                    if (req[1] == 22) return missingParameter(req);
+                    if (req[1] == 24) DiagNvSession.CheckRejection(req, new byte[] { 0x14 }.Concat(req.Take(3)).ToArray());
+                    return (byte[])req.Clone();
+                }, -1, 25, () => false, (a,b) => { }, skipped.Add, commandErrors.Add);
+                assert(skipped.SequenceEqual(new[] {22}) && commandErrors.SequenceEqual(new[] {24}) &&
+                    mixedRead.Count == 24 && mixedRead.Last().Item == 25, "Status 6 and 0x14 reported separately, later items still read");
                 foreach (string suffix in new[] { ".qcn", ".xqcn" })
                 {
                     string partialPath = Path.Combine(dir, "qcn_partial_test" + suffix);

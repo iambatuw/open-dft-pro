@@ -7,6 +7,11 @@ using System.Linq;
 
 namespace OpenDFT
 {
+    internal sealed class DiagParameterException : IOException
+    {
+        internal DiagParameterException() : base("DIAG command rejected (0x14, bad parameter).") { }
+    }
+
     public sealed class NvStatusException : IOException
     {
         public readonly int Status;
@@ -62,6 +67,22 @@ namespace OpenDFT
             return Exchange(port, request, 5000);
         }
 
+        internal static void CheckRejection(byte[] request, byte[] reply)
+        {
+            if (reply.Length < 2 || reply[1] != request[0]) return;
+            byte code = reply[0];
+            if (code != 0x13 && code != 0x14 && code != 0x15 && code != 0x18 && code != 0x42) return;
+            int header = request[0] == 0x4b ? 8 : 3;
+            for (int i = 0; i < Math.Min(header, reply.Length - 1); i++)
+                if (reply[i + 1] != request[i]) return;
+            // Only an unambiguous read echo can identify a rejected item during a scan.
+            if (code == 0x14 && reply.Length > header &&
+                (request[0] == 0x26 || (request[0] == 0x4b && request[1] == 0x30 && request[2] == 1)))
+                throw new DiagParameterException();
+            throw new IOException("DIAG command rejected (0x" + code.ToString("X2") + ")." +
+                (code == 0x14 ? " Incomplete echo. Cannot identify the rejected item." : ""));
+        }
+
         public static byte[] Exchange(SerialPort port, byte[] request, int timeoutMs = 5000)
         {
             port.DiscardInBuffer();
@@ -80,9 +101,7 @@ namespace OpenDFT
                 if (reply == null || reply.Length == 0) continue;
                 if (Matches(request, reply)) return reply;
                 // DIAG error packets echo the rejected command. Ignore unrelated traffic.
-                if ((reply[0] == 0x13 || reply[0] == 0x14 || reply[0] == 0x15 || reply[0] == 0x18 || reply[0] == 0x42) &&
-                    reply.Length > 1 && reply[1] == request[0])
-                    throw new IOException("DIAG command rejected (0x" + reply[0].ToString("X2") + ").");
+                CheckRejection(request, reply);
             }
             throw new TimeoutException("No matching NV response within " + (timeoutMs / 1000.0).ToString("0.#") + " seconds.");
         }

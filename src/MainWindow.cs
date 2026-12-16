@@ -1837,7 +1837,7 @@ namespace OpenDFT
 
         private static string SubscriptionLabel(int sub)
         {
-            return sub == -1 ? "Default" : "SIM " + (sub + 1);
+            return sub == -1 ? "Default" : "NV " + (sub + 1);
         }
 
         private static ComboBox CreateSubscriptionCombo()
@@ -2615,8 +2615,8 @@ namespace OpenDFT
                         if (!string.IsNullOrEmpty(diagInfo.MsmVersion)) AppendLogField("MSM Version", diagInfo.MsmVersion);
                         if (!string.IsNullOrEmpty(diagInfo.MobileModel)) AppendLogField("Mobile Model", diagInfo.MobileModel);
                         AppendLogField("IMEI (Default)", diagInfo.LegacyImei ?? "Protected / Unavailable");
-                        AppendLogField("IMEI 1", diagInfo.Imei1 ?? "Protected / Unavailable");
-                        AppendLogField("IMEI 2", diagInfo.Imei2 ?? "Protected / Unavailable");
+                        AppendLogField("IMEI (NV 1)", diagInfo.Imei1 ?? "Protected / Unavailable");
+                        AppendLogField("IMEI (NV 2)", diagInfo.Imei2 ?? "Protected / Unavailable");
                         if (!string.IsNullOrEmpty(diagInfo.WifiMac)) AppendLogField("WIFI MAC", diagInfo.WifiMac);
                         if (!string.IsNullOrEmpty(diagInfo.BtMac)) AppendLogField("BT MAC", diagInfo.BtMac);
                         AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swDiag.Elapsed.Minutes, swDiag.Elapsed.Seconds));
@@ -2859,6 +2859,7 @@ namespace OpenDFT
             {
                 var swReadQcn = Stopwatch.StartNew();
                 var rejected = new List<int>();
+                var commandErrors = new List<int>();
                 bool readComplete = false;
                 StartOperationRaw("READ QCN (" + (useXml ? "XQCN" : "QCN") + ") on " + selected.ComPort + " [" + SubscriptionLabel(subscription) + "]");
                 _rightWorkspace.IsEnabled = false;
@@ -2873,13 +2874,13 @@ namespace OpenDFT
                             return NvBackupService.Scan(session.Exchange, subscription, maxId, () => _service.IsCancelled, (cur, tot) =>
                             {
                                 if (cur - lastUi >= 64 || cur == tot) { lastUi = cur; SetProgressPercent(cur, tot); }
-                            }, rejected.Add);
+                            }, rejected.Add, commandErrors.Add);
                         }
                     });
                     if (_service.IsCancelled) throw new OperationCanceledException();
-                    bool partial = rejected.Count > 0;
+                    bool partial = rejected.Count + commandErrors.Count > 0;
                     backupFolder = CreateBackupFolder(selected.ComPort, "qcn");
-                    string subTag = subscription == -1 ? "legacy" : "sim" + (subscription + 1);
+                    string subTag = subscription == -1 ? "legacy" : "nv" + (subscription + 1);
                     string ext = useXml ? ".xqcn" : ".qcn";
                     string filePath = Path.Combine(backupFolder, (partial ? "qcn_partial_" : "qcn_backup_") + selected.ComPort + "_" + subTag + ext);
                     await Task.Run(() =>
@@ -2892,15 +2893,17 @@ namespace OpenDFT
                     File.WriteAllText(Path.Combine(backupFolder, "manifest.txt"),
                         "Format: " + (useXml ? "XQCN" : "QCN") + " (numbered NV backup)\r\nPort: " + selected.ComPort +
                         "\r\nSubscription: " + subscription + "\r\nRange: 0-" + maxId +
-                        (partial ? "\r\nPartial backup. NV status 6 (bad parameter), skipped IDs: " + string.Join(", ", rejected) : "") +
+                        (partial ? "\r\nPartial backup" : "") +
+                        (rejected.Count > 0 ? "\r\nNV status 6, skipped IDs: " + string.Join(", ", rejected) : "") +
+                        (commandErrors.Count > 0 ? "\r\nDIAG 0x14, skipped IDs: " + string.Join(", ", commandErrors) : "") +
                         "\r\nRecords: " + records.Count + "\r\nFile: " + Path.GetFileName(filePath) +
                         "\r\nSHA256: " + sha + "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
                     AppendLogField("Saved path", filePath);
                     AppendLogField("NV records saved", records.Count.ToString());
                     AppendLogField("SHA-256", sha);
                     AppendLogField("Operation time", string.Format("{0:00}:{1:00}", swReadQcn.Elapsed.Minutes, swReadQcn.Elapsed.Seconds));
-                    if (partial) AppendLogRaw("#964308", "Partial QCN saved. NV status 6 (bad parameter) for " + rejected.Count + " items. See manifest.txt.");
-                    else AppendLogRaw("#1B8A5A", "READ QCN completed and verified.");
+                    if (partial) AppendLogRaw("#964308", "Partial QCN saved. NV status 6: " + rejected.Count + " | DIAG 0x14: " + commandErrors.Count + ". See manifest.txt.");
+                    else AppendLogRaw("#1B8A5A", "Numbered NV records saved and verified for the selected range.");
                     readComplete = true;
                 }
                 catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "READ QCN cancelled before saving."); }
@@ -2908,12 +2911,13 @@ namespace OpenDFT
                 {
                     AppendLogRaw("#D32F2F", "READ QCN: " + ex.Message);
                     if (rejected.Count > 0) AppendLogRaw("#964308", "NV status 6 (bad parameter) for " + rejected.Count + " items. First NV ID: " + rejected[0]);
+                    if (commandErrors.Count > 0) AppendLogRaw("#964308", "DIAG 0x14 for " + commandErrors.Count + " items. First NV ID: " + commandErrors[0]);
                 }
                 finally
                 {
                     _rightWorkspace.IsEnabled = true;
                     EndOperation(!readComplete);
-                    if (readComplete && rejected.Count > 0)
+                    if (readComplete && rejected.Count + commandErrors.Count > 0)
                     {
                         _progressText.Text = "Partial backup";
                         _progressText.Foreground = B("#964308");
