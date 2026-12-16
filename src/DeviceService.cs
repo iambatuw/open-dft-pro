@@ -521,21 +521,21 @@ namespace OpenDFT
             return RunProcess(_adbPath, new[] { "-s", s, "shell", shellCmd }, timeoutMs);
         }
 
-        internal const string MtbUserPanel = "com.xiaomi.mtb/com.xiaomi.mtb.activity.MtbUserPanelActivity";
+        internal const string MtbMainScreen = "com.xiaomi.mtb/com.xiaomi.mtb.activity.ModemTestBoxMainActivity";
         private const string MainLauncher = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
 
         // Both Xiaomi screens can be public without having an app icon. Resolve the
         // registered action for the current user before launching its exact component.
         internal static string OpenSmartTest(Func<string, ActionResult> shell)
         {
-            const string intent = "-a com.xiaomi.mtb.USER";
+            const string intent = "-a android.intent.action.MAIN";
             var panel = ResolveTestScreen(shell, intent, "com.xiaomi.mtb");
-            if (panel == MtbUserPanel)
+            if (panel == MtbMainScreen)
                 return StartTestScreen(shell, intent, panel, "Xiaomi MTB");
 
             var shortcut = ResolveTestScreen(shell, MainLauncher, null);
-            if (shortcut == null)
-                throw new IOException("This ROM exposes neither the Xiaomi MTB user panel nor a Smart Test Config shortcut.");
+            if (shortcut == null || shortcut.StartsWith("com.xiaomi.mtb/", StringComparison.Ordinal))
+                throw new IOException("This ROM exposes neither the Xiaomi MTB main screen nor a Smart Test Config shortcut.");
             return StartTestScreen(shell, MainLauncher, shortcut, "Smart Test Config");
         }
 

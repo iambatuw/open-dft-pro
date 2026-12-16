@@ -17,8 +17,8 @@ namespace OpenDFT.Tests
             {
                 bool cit = id == "TEST-CIT";
                 string pkg = cit ? "com.miui.cit" : "com.xiaomi.mtb";
-                string name = cit ? ".home.HomeActivity" : ".activity.MtbUserPanelActivity";
-                string action = pkg + (cit ? ".MAGIC_NUMBER" : ".USER");
+                string name = cit ? ".home.HomeActivity" : ".activity.ModemTestBoxMainActivity";
+                string action = cit ? "com.miui.cit.MAGIC_NUMBER" : "android.intent.action.MAIN";
                 string target = pkg + "/" + pkg + name;
                 if (command == "shell cmd package query-activities --query-flags 1048576 --user current -a " + action + " -p " + pkg)
                     Console.WriteLine("1 activities found:\n  Activity #0:\n    ActivityInfo:\n      name=" + pkg + name +
@@ -26,7 +26,7 @@ namespace OpenDFT.Tests
                 else if (command == "shell am start -W --user current -a " + action + " -n " + target)
                     Console.WriteLine("Status: ok\nActivity: " + pkg + "/" + name);
                 else if (command == "shell dumpsys activity activities")
-                    Console.WriteLine("topResumedActivity=ActivityRecord{abc u0 " + (id == "TEST-REDIRECT" ? "com.miui.home/.launcher.Launcher" : pkg + "/" + name) + " t1}");
+                    Console.WriteLine("topResumedActivity=ActivityRecord{abc u0 " + (id == "TEST-REDIRECT" ? "com.xiaomi.mtb/.activity.MtbUserPanelActivity" : pkg + "/" + name) + " t1}");
                 else return 2;
                 return 0;
             }

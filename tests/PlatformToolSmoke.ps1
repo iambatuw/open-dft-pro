@@ -105,10 +105,10 @@ try {
     $modem = $xiaomi[0]
     $noRoot = $xiaomi[2].ContextMenu.Items
     Set-FixtureTarget 'TEST-MTB'
-    Test-FixtureClick $modem 'Opened: Xiaomi MTB user panel'
-    Test-FixtureClick $modem.ContextMenu.Items[0] 'Opened: Xiaomi MTB user panel'
-    Test-FixtureClick $noRoot[1] 'Opened: Xiaomi MTB user panel'
-    Test-FixtureClick $noRoot[2] 'Opened: Xiaomi MTB user panel'
+    Test-FixtureClick $modem 'Opened: Xiaomi MTB main screen'
+    Test-FixtureClick $modem.ContextMenu.Items[0] 'Opened: Xiaomi MTB main screen'
+    Test-FixtureClick $noRoot[1] 'Opened: Xiaomi MTB main screen'
+    Test-FixtureClick $noRoot[2] 'Opened: Xiaomi MTB main screen'
     Set-FixtureTarget 'TEST-CIT'
     Test-FixtureClick $noRoot[0] 'Opened: Xiaomi CIT'
     Test-FixtureClick $panel.Children[0].Children[0].Child.Children[1] 'Opened: Xiaomi CIT'

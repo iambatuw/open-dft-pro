@@ -282,7 +282,7 @@ namespace OpenDFT
         private void AddSmartTestButton(Grid grid)
         {
             var button = AddGridBtn(grid, 0, 0, "Enable Diag", async () => await OpenSmartTestAsync(), "\uE7E8");
-            button.ToolTip = "Open the Xiaomi MTB user panel or Smart Test Config. Select the USB mode on the phone.";
+            button.ToolTip = "Open the Xiaomi MTB main screen or Smart Test Config. Select the USB mode on the phone.";
             var menu = new ContextMenu();
             AddMenuItem(menu, "Smart Test Config", async () => await OpenSmartTestAsync());
             AddMenuItem(menu, "Enable Diag (Root)", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
@@ -316,7 +316,7 @@ namespace OpenDFT
                 string component = await Task.Run(() => modemPanel
                     ? DeviceService.OpenSmartTest(shell) : DeviceService.OpenHardwareTest(shell));
                 if (_service.IsCancelled || !HasAndroid(serial)) return;
-                AppendLogField("Opened", component == DeviceService.MtbUserPanel ? "Xiaomi MTB user panel" :
+                AppendLogField("Opened", component == DeviceService.MtbMainScreen ? "Xiaomi MTB main screen" :
                     modemPanel ? "Smart Test Config" : "Xiaomi CIT");
                 if (modemPanel) AppendLogRaw(ColBluePrimary, "Check the phone, then use Scan PORT to verify Diagnostics.");
                 complete = true;

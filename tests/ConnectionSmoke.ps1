@@ -44,7 +44,7 @@ try {
     $late = Start-OpenDftTestScan
     $joined = $refresh.Invoke($window,@($false))
     if (![Object]::ReferenceEquals($late.Work,$joined) -or !$report.GetValue($window)) { throw 'Overlapping scans were not combined' }
-    Test-FixtureClick $modem 'Opened: Xiaomi MTB user panel'
+    Test-FixtureClick $modem 'Opened: Xiaomi MTB main screen'
     Complete-OpenDftTestScan $late $emptyPhones $emptyBoot $emptyUsb
     if ($adbCombo.SelectedIndex -ne 0 -or $adbCombo.Text -notlike '*TEST-MTB*' -or (Read-OpenDftTestLog).Contains('target changed')) {
         throw 'Stale scan discarded the selected device after a successful test screen launch'

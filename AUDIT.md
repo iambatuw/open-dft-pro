@@ -4,7 +4,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 
 ## 16 Aralık denetimi
 
-Windows'ta standart derlemede **419 test**, yerel Google USB r13 arşiviyle **421 test** geçti. Otomatik testler çevrimdışı çalıştı. Ayrı bir ADB oturumunda Xiaomi.eu üzerinde yalnızca CIT ve MTB ekranlarının açılışı doğrulandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
+Windows'ta standart derlemede **420 test**, yerel Google USB r13 arşiviyle **422 test** geçti. Otomatik testler çevrimdışı çalıştı. Ayrı bir ADB oturumunda Xiaomi.eu üzerinde CIT ve eski MTB kullanıcı paneli açıldı. Yeni MTB ana ekranı çevrimdışı sınandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
 
 | Denetim | Sonuç |
 | --- | --- |
@@ -29,7 +29,7 @@ Windows'ta standart derlemede **419 test**, yerel Google USB r13 arşiviyle **42
 | --- | --- | --- |
 | `Read Info [adb]` | `getprop`, pil, depolama ve diğer ADB okumalarını özetler | Gerekli |
 | `Hardware Test (CIT)` | Önce Xiaomi CIT donanım testi girişini, ardından gerekirse uygulama simgesini arar. | Xiaomi.eu üzerinde CIT ana ekranı açıldı. |
-| Xiaomi ve Qualcomm `Enable Diag` | [Sistem uygulamaları](https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_SYSTEM_ONLY) arasından dışarıya açık MTB kullanıcı panelini arar. İkinci seçenek Smart Test Config kısayoludur. | Xiaomi.eu üzerinde MTB kullanıcı paneli açıldı ve ön planda doğrulandı. USB modu ve COM bağlantısı çevrimdışı örneklerle sınandı. |
+| Xiaomi ve Qualcomm `Enable Diag` | [Sistem uygulamaları](https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_SYSTEM_ONLY) arasından dışarıya açık MTB ana ekranını arar. İkinci seçenek Smart Test Config kısayoludur. | Xiaomi.eu üzerinde ana ekranın dışarıya açık olduğu doğrulandı. Açılış ve User Panel yönlendirmesinin reddi çevrimdışı sınandı. |
 | `EDL Service` | Windows 9008 aygıtlarını listeler ve yerel XML dosyalarından aranabilir bölüm tablosu oluşturur. | Çoklu XML, LUN ve hatalı dosya örnekleriyle test edildi. EDL bellek erişimi uygulanmadı. |
 | `Fastboot Toolkit` | [Fastboot ve fastbootd](https://source.android.com/docs/core/architecture/bootloader/fastbootd) yanıtları ayrıştırılır. Bölüm ve slot bilgileri ayrı gösterilir. | Örnek çıktı, hata ve eksik alan senaryoları çevrimdışı test edildi. |
 | `Sideload Toolkit` | [ADB sideload](https://android.googlesource.com/platform/packages/modules/adb/+/ef5ecc5ae3b084748ee82fa322a23239e864cba8/docs/user/adb.1.md) durumunu denetler. [OTA paket bilgileri](https://source.android.com/docs/core/ota/tools) yerel ZIP dosyasından okunur. | Sentetik paketlerle başlık ve alan ayrıştırma test edildi. Cihaza paket gönderilmedi. |

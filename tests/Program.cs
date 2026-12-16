@@ -48,7 +48,7 @@ namespace OpenDFT.Tests
             {
                 calls++;
                 var result = new ActionResult { Success = true };
-                if (command == "cmd package query-activities --query-flags 1048576 --user current -a com.xiaomi.mtb.USER -p com.xiaomi.mtb")
+                if (command == "cmd package query-activities --query-flags 1048576 --user current -a android.intent.action.MAIN -p com.xiaomi.mtb")
                     result.Stdout = "No activities found";
                 else if (command.StartsWith("cmd package query-activities --query-flags 1048576 ") && command.Contains("category.LAUNCHER")) result.Stdout = list;
                 else if (command.StartsWith("am start -W ") && command.EndsWith(" -n " + target)) result.Stdout = "Status: ok";
@@ -66,24 +66,29 @@ namespace OpenDFT.Tests
             refused = false;
             try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
             Assert(refused && calls == 2, "No launcher never opens About phone or another fallback");
+            list = launcher.Replace("org.example", "com.xiaomi.mtb").Replace("SmartTestConfigActivity", "activity.MtbUserPanelActivity")
+                .Replace("enabled=true", "nonLocalizedLabel=Smart Test Config icon=0x0\r\n      enabled=true");
+            refused = false;
+            try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
+            Assert(refused, "A Smart Test label cannot select the MTB user panel as fallback");
             TestXiaomiPanels();
         }
 
         private static void TestXiaomiPanels()
         {
-            const string mtb = "com.xiaomi.mtb/com.xiaomi.mtb.activity.MtbUserPanelActivity";
+            const string mtb = "com.xiaomi.mtb/com.xiaomi.mtb.activity.ModemTestBoxMainActivity";
             const string cit = "com.miui.cit/com.miui.cit.home.HomeActivity";
             const string query = "cmd package query-activities --query-flags 1048576 --user current -a ";
-            const string panel = "com.xiaomi.mtb.USER";
+            const string panel = "android.intent.action.MAIN";
             const string hardware = "com.miui.cit.MAGIC_NUMBER";
             const string legacy = "android.intent.action.MAIN -c android.intent.category.LAUNCHER";
             const string start = "am start -W --user current -a ";
             const string result = "1 activities found:\n  Activity #0:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" +
-                "    ActivityInfo:\n      name=com.xiaomi.mtb.activity.MtbUserPanelActivity\n      packageName=com.xiaomi.mtb\n" +
+                "    ActivityInfo:\n      name=com.xiaomi.mtb.activity.ModemTestBoxMainActivity\n      packageName=com.xiaomi.mtb\n" +
                 "      labelRes=0x7f09020b nonLocalizedLabel=null icon=0x0 banner=0x0\n" +
                 "      enabled=true exported=true directBootAware=true\n      ApplicationInfo:\n      name=com.xiaomi.mtb.MtbApp";
-            string citResult = result.Replace("com.xiaomi.mtb", "com.miui.cit").Replace("activity.MtbUserPanelActivity", "home.HomeActivity");
-            string response = result, current = "com.xiaomi.mtb/.activity.MtbUserPanelActivity";
+            string citResult = result.Replace("com.xiaomi.mtb", "com.miui.cit").Replace("activity.ModemTestBoxMainActivity", "home.HomeActivity");
+            string response = result, current = "com.xiaomi.mtb/.activity.ModemTestBoxMainActivity";
             string expectedStart = start + panel + " -n " + mtb;
             string launchReply = "Starting: Intent\nStatus: ok\nComplete";
             bool oldCit = false, missingFocus = false;
@@ -104,15 +109,15 @@ namespace OpenDFT.Tests
                 return reply;
             };
             Assert(DeviceService.OpenSmartTest(shell) == mtb && calls == 3 && starts == 1,
-                "Xiaomi.eu opens the exact exported MTB user panel without a launcher icon or dialer");
+                "Xiaomi.eu opens the exact exported MTB main screen without a launcher icon or dialer");
             missingFocus = true;
             Assert(DeviceService.OpenSmartTest(shell) == mtb, "MTB confirmation falls back to the current foreground window");
             missingFocus = false;
-            current = "com.xiaomi.mtb/.activity.ModemTestBoxMainActivity";
+            current = "com.xiaomi.mtb/.activity.MtbUserPanelActivity";
             bool rejected = false;
             try { DeviceService.OpenSmartTest(shell); } catch (IOException) { rejected = true; }
-            Assert(rejected, "Other MTB activities are not the verified user panel");
-            current = "com.xiaomi.mtb/.activity.MtbUserPanelActivity";
+            Assert(rejected, "MTB user panel redirection is rejected");
+            current = "com.xiaomi.mtb/.activity.ModemTestBoxMainActivity";
             launchReply = "Status: ok\nPermission Denial: protected";
             rejected = false;
             try { DeviceService.OpenSmartTest(shell); } catch (IOException) { rejected = true; }
@@ -120,8 +125,8 @@ namespace OpenDFT.Tests
             launchReply = "Status: ok";
             foreach (var bad in new[] { result.Replace("exported=true", "exported=false"), result.Replace("enabled=true", "enabled=false"),
                 result.Replace("ApplicationInfo:", "permission=android.permission.PRIVATE\n      ApplicationInfo:"),
-                result.Replace("com.xiaomi.mtb", "com.example.fake"), result.Replace("MtbUserPanelActivity", "UnknownActivity"),
-                result + "\n" + result.Replace("MtbUserPanelActivity", "OtherActivity"), "Error: device offline", "" })
+                result.Replace("com.xiaomi.mtb", "com.example.fake"), result.Replace("ModemTestBoxMainActivity", "UnknownActivity"),
+                result + "\n" + result.Replace("ModemTestBoxMainActivity", "OtherActivity"), "Error: device offline", "" })
             {
                 response = bad;
                 starts = 0;

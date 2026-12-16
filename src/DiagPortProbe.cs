@@ -58,7 +58,7 @@ namespace OpenDFT
                 detail.IndexOf("android.uid.system", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return "Android blocked this APK because it requests shared system UID (android.uid.system) on a non-preload build. " +
-                       "On supported Xiaomi devices use Enable Diag to open the built-in MTB panel. Details: " + detail;
+                       "On supported Xiaomi devices use Enable Diag to open the built-in MTB main screen. Details: " + detail;
             }
             return string.IsNullOrEmpty(detail) ? "Install not confirmed." : "Install not confirmed. " + detail;
         }
