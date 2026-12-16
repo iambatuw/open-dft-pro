@@ -48,13 +48,15 @@ namespace OpenDFT.Tests
             {
                 calls++;
                 var result = new ActionResult { Success = true };
-                if (command.StartsWith("cmd package query-activities --query-flags 1048576 ") && command.Contains("category.LAUNCHER")) result.Stdout = list;
+                if (command == "cmd package query-activities --query-flags 1048576 --user current -a com.xiaomi.mtb.USER -p com.xiaomi.mtb")
+                    result.Stdout = "No activities found";
+                else if (command.StartsWith("cmd package query-activities --query-flags 1048576 ") && command.Contains("category.LAUNCHER")) result.Stdout = list;
                 else if (command.StartsWith("am start -W ") && command.EndsWith(" -n " + target)) result.Stdout = "Status: ok";
                 else if (command == "dumpsys activity activities") result.Stdout = "topResumedActivity=ActivityRecord{abc u0 " + current + " t5}";
                 else throw new Exception("Unexpected launch route");
                 return result;
             };
-            Assert(DeviceService.OpenSmartTest(shell) == target && calls == 3, "Explicit public launcher and foreground confirmation");
+            Assert(DeviceService.OpenSmartTest(shell) == target && calls == 4, "Explicit public launcher fallback and foreground confirmation");
             current = "org.example/.Home";
             refused = false;
             try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
@@ -63,7 +65,87 @@ namespace OpenDFT.Tests
             calls = 0;
             refused = false;
             try { DeviceService.OpenSmartTest(shell); } catch (IOException) { refused = true; }
-            Assert(refused && calls == 1, "No launcher never opens About phone or another fallback");
+            Assert(refused && calls == 2, "No launcher never opens About phone or another fallback");
+            TestXiaomiPanels();
+        }
+
+        private static void TestXiaomiPanels()
+        {
+            const string mtb = "com.xiaomi.mtb/com.xiaomi.mtb.activity.MtbUserPanelActivity";
+            const string cit = "com.miui.cit/com.miui.cit.home.HomeActivity";
+            const string query = "cmd package query-activities --query-flags 1048576 --user current -a ";
+            const string panel = "com.xiaomi.mtb.USER";
+            const string hardware = "com.miui.cit.MAGIC_NUMBER";
+            const string legacy = "android.intent.action.MAIN -c android.intent.category.LAUNCHER";
+            const string start = "am start -W --user current -a ";
+            const string result = "1 activities found:\n  Activity #0:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" +
+                "    ActivityInfo:\n      name=com.xiaomi.mtb.activity.MtbUserPanelActivity\n      packageName=com.xiaomi.mtb\n" +
+                "      labelRes=0x7f09020b nonLocalizedLabel=null icon=0x0 banner=0x0\n" +
+                "      enabled=true exported=true directBootAware=true\n      ApplicationInfo:\n      name=com.xiaomi.mtb.MtbApp";
+            string citResult = result.Replace("com.xiaomi.mtb", "com.miui.cit").Replace("activity.MtbUserPanelActivity", "home.HomeActivity");
+            string response = result, current = "com.xiaomi.mtb/.activity.MtbUserPanelActivity";
+            string expectedStart = start + panel + " -n " + mtb;
+            string launchReply = "Starting: Intent\nStatus: ok\nComplete";
+            bool oldCit = false, missingFocus = false;
+            int starts = 0, calls = 0;
+            Func<string, ActionResult> shell = command =>
+            {
+                calls++;
+                var reply = new ActionResult { Success = true };
+                if (command == query + panel + " -p com.xiaomi.mtb") reply.Stdout = response;
+                else if (command == query + legacy) reply.Stdout = "No activities found";
+                else if (command == query + hardware + " -p com.miui.cit") reply.Stdout = oldCit ? "No activities found" : response;
+                else if (command == query + legacy + " -p com.miui.cit") reply.Stdout = oldCit ? response : "No activities found";
+                else if (command == expectedStart) { starts++; reply.Stdout = launchReply; }
+                else if (command == "dumpsys activity activities")
+                    reply.Stdout = missingFocus ? "" : "topResumedActivity=ActivityRecord{abc u0 " + current + " t5}";
+                else if (missingFocus && command == "dumpsys window windows") reply.Stdout = "mCurrentFocus=Window{abc u0 " + current + "}";
+                else throw new Exception("Unexpected Xiaomi screen command: " + command);
+                return reply;
+            };
+            Assert(DeviceService.OpenSmartTest(shell) == mtb && calls == 3 && starts == 1,
+                "Xiaomi.eu opens the exact exported MTB user panel without a launcher icon or dialer");
+            missingFocus = true;
+            Assert(DeviceService.OpenSmartTest(shell) == mtb, "MTB confirmation falls back to the current foreground window");
+            missingFocus = false;
+            current = "com.xiaomi.mtb/.activity.ModemTestBoxMainActivity";
+            bool rejected = false;
+            try { DeviceService.OpenSmartTest(shell); } catch (IOException) { rejected = true; }
+            Assert(rejected, "Other MTB activities are not the verified user panel");
+            current = "com.xiaomi.mtb/.activity.MtbUserPanelActivity";
+            launchReply = "Status: ok\nPermission Denial: protected";
+            rejected = false;
+            try { DeviceService.OpenSmartTest(shell); } catch (IOException) { rejected = true; }
+            Assert(rejected, "Permission errors override an apparent MTB launch acknowledgement");
+            launchReply = "Status: ok";
+            foreach (var bad in new[] { result.Replace("exported=true", "exported=false"), result.Replace("enabled=true", "enabled=false"),
+                result.Replace("ApplicationInfo:", "permission=android.permission.PRIVATE\n      ApplicationInfo:"),
+                result.Replace("com.xiaomi.mtb", "com.example.fake"), result.Replace("MtbUserPanelActivity", "UnknownActivity"),
+                result + "\n" + result.Replace("MtbUserPanelActivity", "OtherActivity"), "Error: device offline", "" })
+            {
+                response = bad;
+                starts = 0;
+                rejected = false;
+                try { DeviceService.OpenSmartTest(shell); }
+                catch (IOException) { rejected = true; }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected && starts == 0, "MTB rejects unsafe or unrecognized response before opening anything");
+            }
+            response = citResult;
+            current = "com.miui.cit/.home.HomeActivity";
+            expectedStart = start + hardware + " -n " + cit;
+            calls = 0;
+            Assert(DeviceService.OpenHardwareTest(shell) == cit && calls == 3, "Xiaomi CIT opens its registered hardware test action");
+            oldCit = true;
+            expectedStart = start + legacy + " -n " + cit;
+            calls = 0;
+            Assert(DeviceService.OpenHardwareTest(shell) == cit && calls == 4, "Older CIT launchers stay supported");
+            oldCit = false;
+            starts = 0;
+            response = result;
+            rejected = false;
+            try { DeviceService.OpenHardwareTest(shell); } catch (IOException) { rejected = true; }
+            Assert(rejected && starts == 0, "Hardware Test never opens MTB in place of CIT");
         }
 
         private static void Main(string[] args)

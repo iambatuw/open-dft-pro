@@ -470,8 +470,14 @@ namespace OpenDFT
             return null;
         }
 
-        // Only exported MAIN/LAUNCHER entries from the system-only package query.
+        // Resolve only enabled, exported activities from MATCH_SYSTEM_ONLY queries.
+        // ApplicationInfo may also contain a name, label and permission for the app itself.
         internal static string SmartTestLauncher(string output)
+        {
+            return PublicTestActivity(output, null);
+        }
+
+        internal static string PublicTestActivity(string output, string requiredPackage)
         {
             var targets = new HashSet<string>(StringComparer.Ordinal);
             foreach (var record in Regex.Split(output ?? "", @"(?m)^[ \t]*Activity #\d+:[ \t]*\r?$").Skip(1))
@@ -480,7 +486,7 @@ namespace OpenDFT
                 if (info.Length != 2) continue;
                 string activity = Regex.Split(info[1], @"(?m)^[ \t]*ApplicationInfo:")[0];
                 if (!Regex.IsMatch(activity, @"(?m)^[ \t]*enabled=true[ \t]+exported=true\b") ||
-                    Regex.IsMatch(activity, @"(?m)^[ \t]*permission=\S+")) continue;
+                    Regex.IsMatch(activity, @"(?m)^[ \t]*permission=[ \t]*\S+")) continue;
                 var package = Regex.Match(activity, @"(?m)^[ \t]*packageName=([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)[ \t]*\r?$").Groups[1].Value;
                 var name = Regex.Match(activity, @"(?m)^[ \t]*name=([A-Za-z0-9_.]+)[ \t]*\r?$").Groups[1].Value;
                 if (package.Length == 0 || name.Length == 0 || !Regex.IsMatch(package, @"^[A-Za-z0-9_.]+$")) continue;
@@ -488,17 +494,18 @@ namespace OpenDFT
                 if (!name.StartsWith(package + ".", StringComparison.Ordinal)) continue;
                 bool exactClass = Regex.IsMatch(name, @"\.SmartTestConfig(?:Activity)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 bool exactLabel = Regex.IsMatch(activity, @"\bnonLocalizedLabel=Smart Test Config(?:[ \t]+icon=|[ \t]*\r?$)", RegexOptions.Multiline);
-                if (exactClass || exactLabel) targets.Add(package + "/" + name);
+                if (requiredPackage != null ? package == requiredPackage : exactClass || exactLabel)
+                    targets.Add(package + "/" + name);
             }
-            if (targets.Count > 1) throw new InvalidDataException("More than one Smart Test Config launcher. No screen opened.");
+            if (targets.Count > 1) throw new InvalidDataException("More than one matching test activity. No screen opened.");
             return targets.SingleOrDefault();
         }
 
         internal static bool ActivityOpened(ActionResult result)
         {
-            if (result == null || !result.Success) return false;
+            if (result == null || !result.Success || result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error)) return false;
             string output = result.Stdout + "\n" + result.Stderr;
-            return Regex.IsMatch(output, @"(?im)^\s*Status:\s*ok\s*$") &&
+            return CommandError(output) == null && Regex.IsMatch(output, @"(?im)^\s*Status:\s*ok\s*$") &&
                 !Regex.IsMatch(output, @"(?i)Error:|Exception|Permission Denial|unable to resolve|Error type", RegexOptions.CultureInvariant);
         }
 

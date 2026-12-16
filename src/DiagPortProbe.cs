@@ -58,7 +58,7 @@ namespace OpenDFT
                 detail.IndexOf("android.uid.system", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return "Android blocked this APK because it requests shared system UID (android.uid.system) on a non-preload build. " +
-                       "Use Enable Diag(No Root) -> Auto (MIUI / HyperOS) dialer code (*#*#717717#*#* or *#*#73694364#*#*), or Enable Diag with root. Details: " + detail;
+                       "On supported Xiaomi devices use Enable Diag to open the built-in MTB panel. Details: " + detail;
             }
             return string.IsNullOrEmpty(detail) ? "Install not confirmed." : "Install not confirmed. " + detail;
         }

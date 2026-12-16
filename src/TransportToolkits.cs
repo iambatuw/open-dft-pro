@@ -14,6 +14,30 @@ namespace OpenDFT
         private string[] _scanErrors = new string[3];
         private ListView _fastbootTable;
 
+        // Scan tools have their own process/cancellation state. STOP always belongs to
+        // the operation the user started, even if a USB enumeration is still running.
+        private readonly DeviceService _scanner = new DeviceService();
+        private Task _pendingScan;
+        private int _operationVersion;
+        private bool _reportScan;
+
+        private sealed class ConnectionScan
+        {
+            internal readonly string[] Errors = new string[3];
+            internal Task<List<AdbDevice>> Adb;
+            internal Task<List<FastbootDevice>> Fastboot;
+            internal Task<List<ComPortInfo>> Usb;
+
+            internal static ConnectionScan Start(DeviceService scanner)
+            {
+                var scan = new ConnectionScan();
+                scan.Adb = ScanTransportAsync(scanner.ListAdbDevices, scan.Errors, 0);
+                scan.Fastboot = ScanTransportAsync(scanner.ListFastbootDevices, scan.Errors, 1);
+                scan.Usb = ScanTransportAsync(scanner.ListComPorts, scan.Errors, 2);
+                return scan;
+            }
+        }
+
         private static async Task<List<T>> ScanTransportAsync<T>(Func<List<T>> scan, string[] errors, int index)
         {
             try { return await Task.Run(scan); }
@@ -209,10 +233,31 @@ namespace OpenDFT
             return serial != null && SelectedAdbSerial() == serial && _adbDevices[_adbCombo.SelectedIndex].State == "device";
         }
 
+        private bool RequireAndroid(string serial)
+        {
+            if (OperationBlocked()) return false;
+            if (HasAndroid(serial)) return true;
+            if (_scanErrors[0] != null) AppendLogRaw("#D32F2F", "ADB scan failed. Check the platform tools and retry Scan ADB.");
+            else if (_adbDevices.Count == 0) AppendLogRaw("#964308", "No ADB device found. Connect an authorized ADB device and use Scan ADB.");
+            else if (_adbCombo.SelectedIndex < 0 || _adbCombo.SelectedIndex >= _adbDevices.Count)
+                AppendLogRaw("#964308", "Select your device in the ADB list. The previous connection may have changed.");
+            else if (serial == null) AppendLogRaw("#964308", "Duplicate ADB serial. Disconnect the extra connection and use Scan ADB.");
+            else
+            {
+                string state = _adbDevices[_adbCombo.SelectedIndex].State;
+                if (state == "unauthorized" || state == "authorizing")
+                    AppendLogRaw("#964308", "ADB is unauthorized. Unlock the phone and allow USB debugging.");
+                else if (state == "offline" || state == "connecting" || state == "detached")
+                    AppendLogRaw("#964308", "ADB is " + state + ". Check the USB connection and use Scan ADB.");
+                else AppendLogRaw("#964308", "ADB is in " + state + " mode. Start Android to use this action.");
+            }
+            return false;
+        }
+
         private async Task ReadForegroundAsync()
         {
             string serial = SelectedAdbSerial();
-            if (_isScanning || _isBusy || !HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device while idle."); return; }
+            if (!RequireAndroid(serial)) return;
             StartOperationRaw("Foreground App", true);
             bool complete = false;
             try
@@ -237,31 +282,46 @@ namespace OpenDFT
         private void AddSmartTestButton(Grid grid)
         {
             var button = AddGridBtn(grid, 0, 0, "Enable Diag", async () => await OpenSmartTestAsync(), "\uE7E8");
-            button.ToolTip = "Open Smart Test Config. Right-click for the existing root option.";
+            button.ToolTip = "Open the Xiaomi MTB user panel or Smart Test Config. Select the USB mode on the phone.";
             var menu = new ContextMenu();
             AddMenuItem(menu, "Smart Test Config", async () => await OpenSmartTestAsync());
             AddMenuItem(menu, "Enable Diag (Root)", async () => await RunGuardedAdbAction("adb_enable_diag_root", "Enable Diag (Root)"));
             button.ContextMenu = menu;
         }
 
-        private async Task OpenSmartTestAsync()
+        private Task OpenSmartTestAsync()
+        {
+            return OpenXiaomiTestAsync(true);
+        }
+
+        private Task OpenHardwareTestAsync()
+        {
+            return OpenXiaomiTestAsync(false);
+        }
+
+        private async Task OpenXiaomiTestAsync(bool modemPanel)
         {
             string serial = SelectedAdbSerial();
-            if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device while idle."); return; }
-            StartOperationRaw("Smart Test Config", true);
+            if (!RequireAndroid(serial)) return;
+            StartOperationRaw(modemPanel ? "Smart Test Config" : "Hardware Test (Xiaomi)", true);
             _rightWorkspace.IsEnabled = false;
             bool complete = false;
             try
             {
-                var component = await Task.Run(() => DeviceService.OpenSmartTest(command =>
+                Func<string, ActionResult> shell = command =>
                 {
                     if (_service.IsCancelled) throw new OperationCanceledException();
                     return _service.ReadRawShellDiagnostic(serial, command, 15000);
-                }));
+                };
+                string component = await Task.Run(() => modemPanel
+                    ? DeviceService.OpenSmartTest(shell) : DeviceService.OpenHardwareTest(shell));
                 if (_service.IsCancelled || !HasAndroid(serial)) return;
-                AppendLogField("Foreground", component);
+                AppendLogField("Opened", component == DeviceService.MtbUserPanel ? "Xiaomi MTB user panel" :
+                    modemPanel ? "Smart Test Config" : "Xiaomi CIT");
+                if (modemPanel) AppendLogRaw(ColBluePrimary, "Check the phone, then use Scan PORT to verify Diagnostics.");
                 complete = true;
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
             finally
             {
@@ -270,28 +330,5 @@ namespace OpenDFT
             }
         }
 
-        private async Task OpenHardwareTestAsync()
-        {
-            string serial = SelectedAdbSerial();
-            if (_isBusy || _isScanning || !HasAndroid(serial)) { AppendLogRaw("#D32F2F", "Select an authorized ADB device while idle."); return; }
-            bool opened = false;
-            StartOperationRaw("Hardware Test (Xiaomi)", true);
-            try
-            {
-                var packages = await Task.Run(() => _service.ReadRawShellDiagnostic(serial, "pm list packages -s com.miui.cit"));
-                if (_service.IsCancelled || !HasAndroid(serial)) return;
-                if (packages.Success && OutputParsers.ParsePackageList(packages.Stdout, true, false).Any(p => p.PackageName == "com.miui.cit"))
-                {
-                    var test = await Task.Run(() => _service.ReadRawShellDiagnostic(serial,
-                        "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.miui.cit"));
-                    opened = OutputParsers.ActivityOpened(test);
-                }
-                if (_service.IsCancelled || !HasAndroid(serial)) return;
-                if (!opened) throw new IOException("Xiaomi CIT has no available launcher on this device.");
-                AppendLogField("Hardware Test", "Opened");
-            }
-            catch (Exception ex) { AppendLogRaw("#D32F2F", ex.Message); }
-            finally { EndOperation(!opened); }
-        }
     }
 }

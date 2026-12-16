@@ -240,7 +240,7 @@ namespace OpenDFT
             var matches = devices.Where(port => string.Equals(port.ComPort, selected.ComPort,
                 StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
             return matches.Count == 1 && DiagPortProbe.IsCandidate(matches[0]) &&
-                matches[0].PnpDeviceId == selected.PnpDeviceId;
+                string.Equals(matches[0].PnpDeviceId, selected.PnpDeviceId, StringComparison.OrdinalIgnoreCase);
         }
 
         public List<ComPortInfo> ListComPorts()
@@ -521,23 +521,59 @@ namespace OpenDFT
             return RunProcess(_adbPath, new[] { "-s", s, "shell", shellCmd }, timeoutMs);
         }
 
+        internal const string MtbUserPanel = "com.xiaomi.mtb/com.xiaomi.mtb.activity.MtbUserPanelActivity";
+        private const string MainLauncher = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
+
+        // Both Xiaomi screens can be public without having an app icon. Resolve the
+        // registered action for the current user before launching its exact component.
         internal static string OpenSmartTest(Func<string, ActionResult> shell)
         {
-            const string launcher = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
-            // MATCH_SYSTEM_ONLY. Do not attempt private activities or change USB settings.
-            var query = shell("cmd package query-activities --query-flags 1048576 --user current " + launcher);
-            if (!query.Success || string.IsNullOrWhiteSpace(query.Stdout) ||
-                Regex.IsMatch(query.Stdout, @"(?m)^(?:Error:|Exception|Unknown command)"))
-                throw new IOException("Cannot read the system launcher list.");
-            var component = OutputParsers.SmartTestLauncher(query.Stdout);
-            if (component == null)
-                throw new IOException("No public Smart Test Config shortcut identified. No screen opened.");
-            var start = shell("am start -W --user current " + launcher + " -n " + component);
-            if (!OutputParsers.ActivityOpened(start)) throw new IOException("Android did not confirm the launch.");
-            var foreground = shell("dumpsys activity activities");
-            if (!foreground.Success || OutputParsers.ForegroundComponent(foreground.Stdout) != component)
-                throw new IOException("Smart Test Config could not be verified in the foreground.");
-            return component;
+            const string intent = "-a com.xiaomi.mtb.USER";
+            var panel = ResolveTestScreen(shell, intent, "com.xiaomi.mtb");
+            if (panel == MtbUserPanel)
+                return StartTestScreen(shell, intent, panel, "Xiaomi MTB");
+
+            var shortcut = ResolveTestScreen(shell, MainLauncher, null);
+            if (shortcut == null)
+                throw new IOException("This ROM exposes neither the Xiaomi MTB user panel nor a Smart Test Config shortcut.");
+            return StartTestScreen(shell, MainLauncher, shortcut, "Smart Test Config");
+        }
+
+        internal static string OpenHardwareTest(Func<string, ActionResult> shell)
+        {
+            const string cit = "com.miui.cit";
+            foreach (var intent in new[] { "-a com.miui.cit.MAGIC_NUMBER", MainLauncher })
+            {
+                var component = ResolveTestScreen(shell, intent, cit);
+                if (component != null) return StartTestScreen(shell, intent, component, "Xiaomi CIT");
+            }
+            throw new IOException("No public Xiaomi CIT entry found. For modem settings use Enable Diag.");
+        }
+
+        private static string ResolveTestScreen(Func<string, ActionResult> shell, string intent, string package)
+        {
+            // MATCH_SYSTEM_ONLY. Never send a broadcast or switch a USB setting here.
+            var query = shell("cmd package query-activities --query-flags 1048576 --user current " +
+                intent + (package == null ? "" : " -p " + package));
+            if (!PackageCommandSucceeded(query) || string.IsNullOrWhiteSpace(query.Stdout))
+                throw new IOException("Cannot query Android system activities. Check the ADB connection.");
+            return OutputParsers.PublicTestActivity(query.Stdout, package);
+        }
+
+        private static string StartTestScreen(Func<string, ActionResult> shell, string intent, string component, string label)
+        {
+            var start = shell("am start -W --user current " + intent + " -n " + component);
+            if (!OutputParsers.ActivityOpened(start))
+                throw new IOException("Android did not confirm opening " + label + ".");
+            foreach (var command in new[] { "dumpsys activity activities", "dumpsys window windows" })
+            {
+                var foreground = shell(command);
+                if (foreground == null || !foreground.Success) continue;
+                string current = OutputParsers.ForegroundComponent(foreground.Stdout);
+                if (current == component) return current;
+                if (current != null) break;
+            }
+            throw new IOException(label + " could not be verified in the foreground. Check the phone screen.");
         }
 
         public List<PackageInfo> ListPackages(string serial)

@@ -70,7 +70,8 @@ function Test-FixtureClick($button, [string]$expected, [string]$status = '100%')
     if (!$button.IsEnabled) { throw "Cannot run disabled fixture button for $expected" }
     $log.Blocks.Clear()
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    $click = if ($button -is [Windows.Controls.MenuItem]) { [Windows.Controls.MenuItem]::ClickEvent } else { [Windows.Controls.Button]::ClickEvent }
+    $button.RaiseEvent([Windows.RoutedEventArgs]::new($click))
     $dispatcher = [Windows.Threading.Dispatcher]::CurrentDispatcher
     if ($status -eq 'Stopped') {
         $active = $service.GetType().GetField('_activeProcess',$flags)
@@ -88,12 +89,33 @@ function Test-FixtureClick($button, [string]$expected, [string]$status = '100%')
         throw "Fixture expected $expected ($status), got $($progress.Text) $message"
     }
     if ($message.Contains('mServiceState=') -or $message.Contains('DEMO,DEMO') -or $message.Contains('late output') -or
+        $message.Contains('dat=tel:') -or $message.Contains('while idle') -or
         ($status -ne '100%' -and $message.Contains('[Success]'))) { throw "Incorrect diagnostic output: $message" }
     $script:simulated++
 }
 $previous = [Threading.SynchronizationContext]::Current
 [Threading.SynchronizationContext]::SetSynchronizationContext([Windows.Threading.DispatcherSynchronizationContext]::new())
 try {
+    $type.GetField('_activeBrand',$flags).SetValue($window,[OpenDFT.BrandTab]::Xiaomi)
+    $type.GetField('_activeSubTab',$flags).SetValue($window,'Xiaomi Special')
+    $type.GetField('_activeNestedTab',$flags).SetValue($window,'Security Tools')
+    $type.GetMethod('RenderRightWorkspace',$flags).Invoke($window,@())
+    $panel = $type.GetField('_rightWorkspace',$flags).GetValue($window).Child.Content
+    $xiaomi = $panel.Children[0].Children[1].Children[1].Content.Children
+    $modem = $xiaomi[0]
+    $noRoot = $xiaomi[2].ContextMenu.Items
+    Set-FixtureTarget 'TEST-MTB'
+    Test-FixtureClick $modem 'Opened: Xiaomi MTB user panel'
+    Test-FixtureClick $modem.ContextMenu.Items[0] 'Opened: Xiaomi MTB user panel'
+    Test-FixtureClick $noRoot[1] 'Opened: Xiaomi MTB user panel'
+    Test-FixtureClick $noRoot[2] 'Opened: Xiaomi MTB user panel'
+    Set-FixtureTarget 'TEST-CIT'
+    Test-FixtureClick $noRoot[0] 'Opened: Xiaomi CIT'
+    Test-FixtureClick $panel.Children[0].Children[0].Child.Children[1] 'Opened: Xiaomi CIT'
+    Set-FixtureTarget 'TEST-REDIRECT'
+    Test-FixtureClick $modem 'could not be verified' 'Failed'
+    Write-Output 'Passed Xiaomi MTB, Smart Test Config, Auto, Hardware Test and wrong foreground checks.'
+    . (Join-Path $PSScriptRoot 'ConnectionSmoke.ps1')
     Set-FixtureTarget 'TEST-ADB'
     $script:pickPath = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString('N')) + '.png')
     try {

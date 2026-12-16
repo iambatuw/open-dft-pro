@@ -13,6 +13,23 @@ namespace OpenDFT.Tests
             if (args.Length < 3 || args[0] != "-s") return 2;
             string id = args[1];
             string command = string.Join(" ", args.Skip(2));
+            if (id == "TEST-MTB" || id == "TEST-CIT" || id == "TEST-REDIRECT")
+            {
+                bool cit = id == "TEST-CIT";
+                string pkg = cit ? "com.miui.cit" : "com.xiaomi.mtb";
+                string name = cit ? ".home.HomeActivity" : ".activity.MtbUserPanelActivity";
+                string action = pkg + (cit ? ".MAGIC_NUMBER" : ".USER");
+                string target = pkg + "/" + pkg + name;
+                if (command == "shell cmd package query-activities --query-flags 1048576 --user current -a " + action + " -p " + pkg)
+                    Console.WriteLine("1 activities found:\n  Activity #0:\n    ActivityInfo:\n      name=" + pkg + name +
+                        "\n      packageName=" + pkg + "\n      enabled=true exported=true directBootAware=true\n      ApplicationInfo:");
+                else if (command == "shell am start -W --user current -a " + action + " -n " + target)
+                    Console.WriteLine("Status: ok\nActivity: " + pkg + "/" + name);
+                else if (command == "shell dumpsys activity activities")
+                    Console.WriteLine("topResumedActivity=ActivityRecord{abc u0 " + (id == "TEST-REDIRECT" ? "com.miui.home/.launcher.Launcher" : pkg + "/" + name) + " t1}");
+                else return 2;
+                return 0;
+            }
             if (command == "reboot" && (id == "TEST-FB" || id == "TEST-ADB" || id == "TEST-PARTIAL"))
             {
                 if (id == "TEST-FB") Console.Error.WriteLine("Rebooting       FAILED (remote: 'unsupported')");
