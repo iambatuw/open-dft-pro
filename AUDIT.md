@@ -4,7 +4,7 @@ Bu dosya, düğme adlarının gerçekte yaptığı işlemi ve doğrulanmamış a
 
 ## 16 Aralık denetimi
 
-Windows'ta standart derlemede **433 test**, yerel Google USB r13 arşiviyle **435 test** geçti. Otomatik testler çevrimdışı çalıştı. Ayrı bir ADB oturumunda Xiaomi.eu üzerinde CIT ve eski MTB kullanıcı paneli açıldı. Yeni MTB ana ekranı çevrimdışı sınandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
+Windows'ta standart derlemede **483 test**, yerel Google USB r13 arşiviyle **485 test** geçti. Otomatik testler çevrimdışı çalıştı. Ayrı bir ADB oturumunda Xiaomi.eu üzerinde CIT ve eski MTB kullanıcı paneli açıldı. Yeni MTB ana ekranı çevrimdışı sınandı. USB ayarı değiştirilmedi. APK veya sürücü kurulmadı.
 
 | Denetim | Sonuç |
 | --- | --- |
@@ -38,7 +38,7 @@ Windows'ta standart derlemede **433 test**, yerel Google USB r13 arşiviyle **43
 | `Enable Diag(No Root)` / `Install MiDiag.apk...` | Menüden arama kodu seçilebilir. Yerel APK için ADB kurulum yanıtı kontrol edilir ve Diagnostics portları 30 saniye taranır. | APK sağlanmaz. Portun hangi telefona bağlı olduğu otomatik doğrulanmaz. |
 | `Disable MI Update` / `Enable MI Update` | Xiaomi güncelleyicisinin kullanıcı 0 durumunu kontrol eder. Devre dışı bırakma açıkça reddedilirse onay kapsamında kullanıcı 0 için kaldırma denenebilir. | Zaman aşımı ve sonuç doğrulama hatasında kaldırma yapılmadığı simülasyonda test edildi. |
 | `Verify EFS Backup` | Mevcut Windows kullanıcısının korumalı kaydındaki SHA-256 ile yerel arşivi karşılaştırır. | Cihaz gerektirmez. Telefonla eşleşme ve kurtarma uyumluluğu bu kontrolde sınanmaz. |
-| `QCN Tool` | Numaralı NV kayıtlarını seçilen abonelik ve ID aralığında tarar. Durum 6 veya ilgili okuma isteğiyle eşleşen DIAG 0x14 ile reddedilen kayıtları ayrı listeler ve yedeği kısmi olarak işaretler. Geri yüklemede önce okunabilen hedef kayıtları yedekler, sonra sırayla yazar ve geri okur. Bileşik dosyanın yapısını içerikleri göstermeden özetler. | Simüle modem ve dosya testleri geçti. Gerçek cihazdan alınmış EFS içeren QCN örneği yapısal olarak incelendi. `WRITE QCN` bu örnekteki EFS içeriğini geri yükleyemez. |
+| `QCN Tool` | `Read by reference` önceki yedeğin kayıt listesini kullanır. Tek dizi taraması ayrıca seçilebilir. Aralık taramasında NV durum 6 veya eşleşen DIAG 0x14 ile reddedilen kayıtlar ayrı listelenir ve yedek kısmi olarak işaretlenir. | Simüle modem ve dosya testleri geçti. Gerçek cihazdan alınmış EFS içeren QCN örneği yapısal olarak incelendi. `WRITE QCN` EFS veya yapılandırma dosyalarını geri yüklemez. |
 | `Backup EFS` / `Restore EFS` | Root yetkili TWRP kurtarma ortamında [v3 akışını](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/adbbu/twadbstream.h) ve [uyumlu bölüm düzenini](https://github.com/TeamWin/android_device_xiaomi_dipper/blob/android-9.0/recovery.fstab) denetler. Geri yükleme aynı cihaza bağlı OpenDFT arşivi gerektirir. | Sentetik akış ve ADB simülasyonu kullanıldı. Gerçek TWRP sürümleri ve telefonlar doğrulanmadı. |
 | `Backup NVRAM` / `Restore NVRAM` | [TWRP ADB akışında](https://github.com/TeamWin/android_bootable_recovery/blob/android-12.1/adbbu/twrpback.cpp) tek NVRAM imajı, aynı cihaz ve aynı bölüm düzeni aranır. Yazma öncesi kopya ve yazma sonrası imaj karşılaştırması zorunludur. | Simülasyonda farklı cihaz, değiştirilmiş yedek, eksik kayıt, boyut farkı, iptal, yazma sonrası uyuşmazlık ve önceki kopyaya dönüş sınandı. Fiziksel cihaz testi yapılmadı. |
 | `Backup NVDATA` / `Restore NVDATA` / `Verify NVDATA Backup` | [TeamWin bölüm tanımı örneğindeki](https://github.com/TeamWin/android_device_infinix_X6532/blob/android-12.1/recovery/root/system/etc/twrp.flags) bağımsız NVDATA imajı desteklenir. TWRP bölüm tablosu ve varsa `/etc/twrp.flags` okunur. Geri yükleme cihaz ve bölüm eşleşmesi, bağlama denetimi, önceki içeriğin yedeği ve yazma sonrası karşılaştırma gerektirir. | Farklı cihaz, karışan NVRAM kaydı, bozuk imaj, değişen bölüm tanımı, bağlı dosya sistemi, geri dönüş ve başarısız yazma simüle edildi. Fiziksel cihaz testi yapılmadı. |
@@ -53,6 +53,18 @@ Windows'ta standart derlemede **433 test**, yerel Google USB r13 arşiviyle **43
 | `STOP` | Etkin ADB/Fastboot sürecini durdurur ve aynı işlemde kalan komutları iptal eder | Çoklu cihazla canlı deneme gerekli |
 
 ## TR Tools PRO ile karşılaştırma
+
+### 2.0.6.1 incelemesi ve QCN kapsamı
+
+REA, diskteki 32 bit Windows uygulamasında dokuz PE kaynağı ve sıfır dışa aktarım buldu. Windows'un pencere ağacında 899 alt kontrol vardı. Düğme ve seçim türündeki 411 kontrolün 409'unda başlık okunabildi. Bu sayılara gizli sekmeler ve tekrarlar dahildir. Xiaomi Qualcomm sayfası QCN, EFS ve Critical Data işlemlerini ayrı gösteriyor. Model listesinin içeriği ve düğmelerin dahili çağrıları doğrulanamadı. TR Tools kodu, cihaz verisi ve yerel inceleme dosyaları depoya eklenmedi.
+
+OpenDFT'nin yeni okuma yolu, kullanıcının seçtiği aynı cihaza ait referansın profil ve dizin bilgilerini kullanır. Geçerli kimlik kayıtlarını ilk ve son okumada karşılaştırır. Beklenen NV kaydı, radyo dosyası veya yapılandırma çifti okunamazsa çıktı yayımlanmaz. Yalnızca referansın içerdiği kayıtlar kapsanır. Önceki yedekte olmayan dosyalar, fiziksel SIM sırası ve modem erişim izinleri bu yöntemle belirlenemez.
+
+Dosya hizmeti için [qfenix protokol tanımları](https://github.com/iamromulan/qfenix/blob/master/diag.h), [okuma yanıtları](https://github.com/iamromulan/qfenix/blob/master/diag.c) ve [QCSuper okuma yapısı](https://github.com/P1sec/QCSuper/blob/master/src/qcsuper/modules/efs_shell_commands/cat.py) incelendi. Standart EFS2 sürüm 1, desteklenen radyo dizinleri ve tek profil ile sınırlıdır. Erişim reddinde işlem durur. Dosya hizmeti için farklı bir yetkilendirme veya kilit açma mekanizması denenmez.
+
+Sentetik örnekte üç NV dizisi, 338 kayıt, 63 EFS çifti ve 785 yapılandırma çifti iki dosya biçiminde kaydedilip yeniden okundu. Boş akışlar, hatalı yanıt uzunluğu, yanlış dosya tanıtıcısı, kimlik uyuşmazlığı, iptal ve bağlantı kesilmesi sınandı. Windows arayüzünde iki okuma seçeneği ve dosya seçiminin iptali denendi. Fiziksel DIAG aktarımı ve farklı üreticilerle birlikte çalışabilirlik doğrulanmadı.
+
+### 2.0.6.0 incelemesi
 
 REA ile TR Tools PRO 2.0.6.0 için Windows PE kaynakları ve içe aktarımları incelendi. Dokuz kaynağın tamamı simge, simge grubu, sürüm veya manifest verisiydi. Açık pencerede Windows UI Automation ile Xiaomi Qualcomm General sayfasının kontrol adları okundu. Diğer ekranlar kullanıcının paylaştığı görüntülerden karşılaştırıldı. TR Tools üzerinde işlem başlatılmadı. Bu bulgular bir düğmenin telefona hangi komutu gönderdiğini göstermez.
 

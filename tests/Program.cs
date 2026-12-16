@@ -552,6 +552,7 @@ namespace OpenDFT.Tests
                 DeviceDatabase.MediaTekModels(false, "no_match_999").Count == 0,
                 "MediaTek search scopes brands and excludes duplicate Auto");
             QcnFileTests.Run(Assert);
+            ReferenceQcnTests.Run(Assert);
             TwrpEfsTests.Run(Assert);
             TestDiagRepair();
             Console.WriteLine(string.Format("\nToplam: {0} geçti, {1} başarısız.", _passed, _failed));

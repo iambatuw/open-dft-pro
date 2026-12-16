@@ -1856,7 +1856,7 @@ namespace OpenDFT
             var xml = new CheckBox { Content = "XQCN", IsChecked = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
             var skip = new CheckBox { Content = "Skip IMEI Restore", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
             var subscription = CreateSubscriptionCombo();
-            subscription.ToolTip = "Read, compare or restore one NV array. Array indices do not confirm physical SIM order.";
+            subscription.ToolTip = "Array for range scan, compare and restore. Reference reads include every array in the file.";
             var identityOnly = new CheckBox { Content = "Original IMEI only", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 2), FontSize = 11 };
             identityOnly.Checked += (sender, args) => skip.IsChecked = false;
             skip.Checked += (sender, args) => identityOnly.IsChecked = false;
@@ -1866,13 +1866,28 @@ namespace OpenDFT
             options.Children.Add(skip);
             options.Children.Add(identityOnly);
             options.Children.Add(subscription);
+            var reference = new CheckBox
+            {
+                Content = "Read by reference", IsChecked = true, VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 11, Margin = new Thickness(0, 0, 12, 2),
+                ToolTip = "READ QCN uses a previous backup from this phone to request every listed NV record and radio file. Clear to scan a single NV range."
+            };
+            options.Children.Add(reference);
             options.Children.Add(rangeLabel);
             options.Children.Add(maxId);
+            reference.Checked += (s, e) => rangeLabel.Visibility = maxId.Visibility = Visibility.Collapsed;
+            reference.Unchecked += (s, e) => rangeLabel.Visibility = maxId.Visibility = Visibility.Visible;
+            rangeLabel.Visibility = maxId.Visibility = Visibility.Collapsed;
             panel.Children.Add(options);
             var buttons = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(-3,0,-3,0) };
             buttons.SizeChanged += (s, e) => buttons.Columns = e.NewSize.Width < 500 ? 2 : 3;
             AddToolButton(buttons, "READ QCN", "\uE74E", async () =>
             {
+                if (reference.IsChecked == true)
+                {
+                    await ReadReferenceQcnAsync(xml.IsChecked == true);
+                    return;
+                }
                 int limit;
                 if (!int.TryParse(maxId.Text, out limit) || limit < 0 || limit > 65535) { AppendLog("#D32F2F", "Enter a maximum NV ID from 0 to 65535."); return; }
                 await RunQcnOperationAsync(false, xml.IsChecked == true, skip.IsChecked == true, subscription.SelectedIndex - 1, limit);
@@ -1913,6 +1928,16 @@ namespace OpenDFT
                 }
                 AppendLogField("EFS file pairs", backup.EfsPairs.ToString());
                 AppendLogField("Provisioning file pairs", backup.ProvisioningPairs.ToString());
+                if (!export)
+                {
+                    try
+                    {
+                        var plan = new ReferenceQcn(backup);
+                        AppendLogField("Read by reference", plan.RecordCount + " NV records, " +
+                            (plan.EfsCount + plan.ProvisioningCount) + " file pairs. Modem access untested.");
+                    }
+                    catch (InvalidDataException ex) { AppendLogRaw("#964308", "Reference unavailable. " + ex.Message); }
+                }
                 AppendLogField("SHA-256", await Task.Run(() => ComputeFileSha256(path)));
                 AppendLogRaw("#555555", "Array names alone cannot confirm physical SIM order.");
                 if (!export) return;
@@ -2804,7 +2829,7 @@ namespace OpenDFT
                 _progressBar.IsIndeterminate = false;
                 _progressBar.Value = pct;
                 _progressText.Foreground = B("#111111");
-                _progressText.Text = string.Format("{0:0}% ({1}/{2})", pct, current, total);
+                _progressText.Text = string.Format("{0:0}% ({1}/{2})", current < total ? Math.Min(99, pct) : pct, current, total);
             }));
         }
 
@@ -2846,6 +2871,83 @@ namespace OpenDFT
             if (_service.IsCancelled) throw new OperationCanceledException();
         }
 
+        private async Task ReadReferenceQcnAsync(bool useXml)
+        {
+            if (OperationBlocked()) return;
+            var selected = SelectedDiagPort();
+            int portVersion = _portSelectionVersion;
+            if (selected == null) { ExplainDiagSelection(); return; }
+            var dialog = new OpenFileDialog
+            {
+                Filter = "Qualcomm NV backups (*.qcn;*.xqcn)|*.qcn;*.xqcn",
+                Title = "Choose a previous QCN from this phone as the read list"
+            };
+            if (!_pickFile(dialog)) return;
+            string input = dialog.FileName;
+            ReferenceQcn plan;
+            try { plan = await Task.Run(() => new ReferenceQcn(QcnFile.Inspect(input))); }
+            catch (Exception ex) { AppendLog("#D32F2F", "Invalid reference QCN. " + ex.Message); return; }
+            if (!SelectionMatches(selected, portVersion)) return;
+            string scope = plan.RecordCount + " NV records, " + plan.EfsCount + " EFS pairs, " +
+                plan.ProvisioningCount + " provisioning pairs" +
+                (plan.EfsCount + plan.ProvisioningCount == 0 ? " (numbered NV only)" : "");
+            string message = "Read from " + selected.DisplayLabel + " using this phone's previous QCN?\n\n" +
+                scope + ". All listed arrays will be read. The restore filters do not apply.\n\n" +
+                "The new backup contains private data. Only the listed entries are covered. " +
+                "Any missing entry stops the backup. No data is written to the phone.";
+            if (MessageBox.Show(this, message, "READ QCN", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                MessageBoxResult.No) != MessageBoxResult.Yes || !SelectionMatches(selected, portVersion)) return;
+
+            var sw = Stopwatch.StartNew();
+            bool complete = false;
+            string folder = null;
+            StartOperationRaw("READ QCN on " + selected.ComPort + " [Reference]");
+            AppendLogField("Requested", scope);
+            _rightWorkspace.IsEnabled = false;
+            try
+            {
+                var backup = await Task.Run(() =>
+                {
+                    CheckDiagPort(selected);
+                    QcnFile.Archive result;
+                    using (var session = new DiagNvSession(selected.ComPort))
+                        result = plan.Read(session.Exchange, () => _service.IsCancelled, (current, total) =>
+                        {
+                            if (current == 1 || current % 8 == 0 || current == total)
+                                SetProgressPercent(current, total + 1);
+                        });
+                    CheckDiagPort(selected);
+                    return result;
+                });
+                if (_service.IsCancelled) throw new OperationCanceledException();
+                folder = CreateBackupFolder(selected.ComPort, "qcn_reference");
+                string path = Path.Combine(folder, "qcn_reference_" + selected.ComPort + (useXml ? ".xqcn" : ".qcn"));
+                await Task.Run(() => QcnFile.SaveArchive(path, backup, () => _service.IsCancelled));
+                complete = true;
+                AppendLogField("Saved path", path);
+                string sha = await Task.Run(() => ComputeFileSha256(path));
+                File.WriteAllText(Path.Combine(folder, "manifest.txt"),
+                    "Scope: all entries listed in the reference. Additional modem data was not scanned.\r\n" +
+                    "Read and verified: " + scope + "\r\nPort: " + selected.ComPort + "\r\nFile: " +
+                    Path.GetFileName(path) + "\r\nSHA256: " + sha + "\r\nUTC: " + DateTime.UtcNow.ToString("o"));
+                AppendLogField("SHA-256", sha);
+                AppendLogField("Operation time", sw.Elapsed.ToString(@"hh\:mm\:ss"));
+                AppendLogRaw("#1B8A5A", "All reference entries read and verified.");
+            }
+            catch (OperationCanceledException) { AppendLogRaw("#D32F2F", "READ QCN cancelled before saving."); }
+            catch (Exception ex)
+            {
+                AppendLogRaw(complete ? "#964308" : "#D32F2F", (complete ?
+                    "QCN verified. Could not finish the manifest. " : "No QCN saved. ") + ex.Message);
+            }
+            finally
+            {
+                _rightWorkspace.IsEnabled = true;
+                EndOperation(!complete);
+                if (complete) OpenBackupFolder("QCN backup folder", folder);
+            }
+        }
+
         private async Task RunQcnOperationAsync(bool write, bool useXml, bool skipImei, int subscription, int maxId,
             bool identityOnly = false, bool compare = false)
         {
@@ -2862,6 +2964,7 @@ namespace OpenDFT
                 var commandErrors = new List<int>();
                 bool readComplete = false;
                 StartOperationRaw("READ QCN (" + (useXml ? "XQCN" : "QCN") + ") on " + selected.ComPort + " [" + SubscriptionLabel(subscription) + "]");
+                AppendLogRaw("#964308", "NV range only. Other arrays, EFS and provisioning files are excluded.");
                 _rightWorkspace.IsEnabled = false;
                 try
                 {

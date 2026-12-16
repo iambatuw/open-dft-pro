@@ -344,6 +344,14 @@ try {
     $qcn = $type.GetMethod('BuildNestedQcnToolView',$flags).Invoke($window,@())
     $options = $qcn.Content.Children[0].Children
     if (($options[3].Items -join ',') -ne 'Default,NV 1,NV 2') { throw 'Unexpected QCN profile labels' }
+    if ($options[4].Content -ne 'Read by reference' -or !$options[4].IsChecked -or $options[6].Visibility -ne 'Collapsed') {
+        throw 'Reference QCN should be the initial read mode'
+    }
+    $options[4].IsChecked = $false
+    if ($options[5].Visibility -ne 'Visible' -or $options[6].Text -ne '8191') { throw 'Missing NV range controls' }
+    Test-OfflineButton $qcn.Content.Children[1].Children[0] 'READ QCN' 'Diagnostics COM port'
+    $options[4].IsChecked = $true
+    if ($options[5].Visibility -ne 'Collapsed' -or $options[6].Visibility -ne 'Collapsed') { throw 'NV range controls still visible' }
     $options[2].IsChecked = $true
     if ($options[1].IsChecked) { throw 'Overlapping QCN filters' }
     $options[1].IsChecked = $true
@@ -571,6 +579,11 @@ try {
     $otherUsb.ChipHint = 'Qualcomm'
     $portList.SelectedIndex = 0
     if ($null -eq $diagTarget.Invoke($window,@())) { throw 'Unique fixture port unexpectedly unavailable' }
+    if ($script:pickPath -or $script:beforePick) { throw 'Reference file cancellation test requires an empty picker' }
+    $picksBefore = $script:pickCount
+    $qcn.Content.Children[1].Children[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    if ($script:pickCount -ne ($picksBefore + 1) -or !$script:pickedFilter.Contains('*.xqcn') -or
+        $busy.GetValue($window) -or !$portList.IsEnabled) { throw 'Cancelled QCN reference picker started an operation' }
     $priorVersion = $type.GetField('_portSelectionVersion',$flags).GetValue($window)
     $clash = [OpenDFT.ComPortInfo]::new()
     $clash.Name = 'Other device'

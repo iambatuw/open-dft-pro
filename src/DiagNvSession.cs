@@ -15,7 +15,7 @@ namespace OpenDFT
     public sealed class NvStatusException : IOException
     {
         public readonly int Status;
-        public NvStatusException(int status) : base("Modem NV status " + status + ".") { Status = status; }
+        public NvStatusException(int status) : base("Modem NV status " + status + (status == 6 ? " (bad parameter)." : ".")) { Status = status; }
     }
 
     public sealed class DiagNvSession : IDisposable
@@ -49,8 +49,15 @@ namespace OpenDFT
 
         public static bool Matches(byte[] request, byte[] reply)
         {
-            int header = request[0] == 0x4b ? 8 : 3;
-            return reply != null && reply.Length >= header && request.Take(header).SequenceEqual(reply.Take(header));
+            int header = HeaderLength(request);
+            return request.Length >= header && reply != null && reply.Length >= header &&
+                request.Take(header).SequenceEqual(reply.Take(header));
+        }
+
+        private static int HeaderLength(byte[] request)
+        {
+            if (request[0] != 0x4b) return 3;
+            return request.Length >= 2 && request[1] == DiagQcnFiles.Subsystem ? 4 : 8;
         }
 
         public static byte[] Parse(byte[] request, byte[] reply)
@@ -72,7 +79,7 @@ namespace OpenDFT
             if (reply.Length < 2 || reply[1] != request[0]) return;
             byte code = reply[0];
             if (code != 0x13 && code != 0x14 && code != 0x15 && code != 0x18 && code != 0x42) return;
-            int header = request[0] == 0x4b ? 8 : 3;
+            int header = HeaderLength(request);
             for (int i = 0; i < Math.Min(header, reply.Length - 1); i++)
                 if (reply[i + 1] != request[i]) return;
             // Only an unambiguous read echo can identify a rejected item during a scan.
@@ -80,7 +87,7 @@ namespace OpenDFT
                 (request[0] == 0x26 || (request[0] == 0x4b && request[1] == 0x30 && request[2] == 1)))
                 throw new DiagParameterException();
             throw new IOException("DIAG command rejected (0x" + code.ToString("X2") + ")." +
-                (code == 0x14 ? " Incomplete echo. Cannot identify the rejected item." : ""));
+                (code == 0x14 && reply.Length <= header ? " Incomplete echo. Cannot identify the rejected item." : ""));
         }
 
         public static byte[] Exchange(SerialPort port, byte[] request, int timeoutMs = 5000)
@@ -103,7 +110,7 @@ namespace OpenDFT
                 // DIAG error packets echo the rejected command. Ignore unrelated traffic.
                 CheckRejection(request, reply);
             }
-            throw new TimeoutException("No matching NV response within " + (timeoutMs / 1000.0).ToString("0.#") + " seconds.");
+            throw new TimeoutException("No matching DIAG response within " + (timeoutMs / 1000.0).ToString("0.#") + " seconds.");
         }
     }
 }

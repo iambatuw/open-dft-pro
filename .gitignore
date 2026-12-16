@@ -3,6 +3,9 @@ release/*.exe
 release/*.pdb
 release/*usb_driver*-windows.zip
 release/drivers/
+release/analysis/
+*.qcn
+*.xqcn
 tests/*.exe
 tests/*.pdb
 bin/

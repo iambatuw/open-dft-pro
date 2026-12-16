@@ -32,7 +32,7 @@ namespace OpenDFT
             {
                 storage.EnumElements(0, IntPtr.Zero, 0, out e);
                 var stats = new System.Runtime.InteropServices.ComTypes.STATSTG[1];
-                while (e.Next(1, stats, IntPtr.Zero) == 0)
+                while (NextEntry(e, stats))
                 {
                     if (output.Count >= 20000) throw new InvalidDataException("Too many QCN entries.");
                     var st = stats[0];
@@ -74,12 +74,23 @@ namespace OpenDFT
         [ComImport, Guid("0000000D-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IEnumSTATSTG { [PreserveSig] int Next(int count, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex=0)] System.Runtime.InteropServices.ComTypes.STATSTG[] stats, IntPtr fetched); void Skip(int count); void Reset(); void Clone(out IEnumSTATSTG other); }
         static void Release(object o) { if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); }
+        static bool NextEntry(IEnumSTATSTG e, System.Runtime.InteropServices.ComTypes.STATSTG[] stats)
+        {
+            int status = e.Next(1, stats, IntPtr.Zero);
+            if (status == 1) return false; // S_FALSE is the only normal end of enumeration.
+            if (status != 0) throw new InvalidDataException("Could not enumerate all QCN streams.");
+            return true;
+        }
         public sealed class Archive
         {
             public List<NvRecord> Records { get; internal set; }
+            internal string Profile = "00000000";
+            internal byte[] Version;
+            internal bool HasDeviceMetadata;
             internal readonly Dictionary<string, byte[]> Efs = new Dictionary<string, byte[]>();
+            internal readonly Dictionary<string, byte[]> Provisioning = new Dictionary<string, byte[]>();
             public int EfsPairs { get { return Efs.Count / 2; } }
-            public int ProvisioningPairs { get; internal set; }
+            public int ProvisioningPairs { get { return Provisioning.Count / 2; } }
             public bool HasExtraSections { get { return EfsPairs + ProvisioningPairs != 0; } }
 
             public List<NvRecord> SelectRecords(int subscription, bool skipImei, bool identityOnly)
@@ -160,7 +171,6 @@ namespace OpenDFT
         {
             public readonly Archive Archive = new Archive();
             public readonly Dictionary<string, byte[]> Arrays = new Dictionary<string, byte[]>();
-            readonly HashSet<string> provisioning = new HashSet<string>();
             string profile;
             int entries;
             long bytes;
@@ -179,13 +189,21 @@ namespace OpenDFT
             {
                 bytes += data.Length;
                 if (bytes > MaxBytes * 3L) throw new InvalidDataException("Too much QCN stream data.");
-                if (path == "File_Version" && data.Length <= 64) return;
+                if (path == "File_Version" && data.Length <= 64 && Archive.Version == null)
+                {
+                    Archive.Version = data;
+                    return;
+                }
                 string[] parts = path.Split('/');
                 if (parts.Length < 3 || !IsId(parts[0]) || parts[1] != "default")
                     throw new InvalidDataException("Unsupported QCN profile.");
                 if (profile != null && parts[0] != profile) throw new InvalidDataException("Multiple QCN profiles.");
-                profile = parts[0];
-                if (parts.Length == 3 && (parts[2] == "Mobile_Property_Info" || parts[2] == "Feature_Mask")) return;
+                Archive.Profile = profile = parts[0];
+                if (parts.Length == 3 && (parts[2] == "Mobile_Property_Info" || parts[2] == "Feature_Mask"))
+                {
+                    Archive.HasDeviceMetadata = true;
+                    return;
+                }
                 if (parts.Length == 4 && parts[2] == "NV_NUMBERED_ITEMS" && Array.IndexOf(Names, parts[3]) >= 0)
                 {
                     if (Arrays.ContainsKey(parts[3])) throw new InvalidDataException("Duplicate NV stream.");
@@ -201,22 +219,43 @@ namespace OpenDFT
                         Archive.Efs.Add(key, data);
                         return;
                     }
-                    if (parts[2] == "Provisioning_Item_Files" && provisioning.Add(key)) return;
+                    if (parts[2] == "Provisioning_Item_Files" && !Archive.Provisioning.ContainsKey(key))
+                    {
+                        Archive.Provisioning.Add(key, data);
+                        return;
+                    }
                 }
                 throw new InvalidDataException("Unsupported or duplicate QCN stream.");
             }
 
             public void ValidatePairs()
             {
-                foreach (var keys in new[] { new HashSet<string>(Archive.Efs.Keys), provisioning })
-                    foreach (string key in keys)
+                foreach (var section in new[] { Archive.Efs, Archive.Provisioning })
+                    foreach (string key in section.Keys)
                     {
                         string id = key.Substring(key.IndexOf('/') + 1);
-                        if (!keys.Contains("EFS_Dir/" + id) || !keys.Contains("EFS_Data/" + id))
+                        if (!section.ContainsKey("EFS_Dir/" + id) || !section.ContainsKey("EFS_Data/" + id))
                             throw new InvalidDataException("Unpaired QCN file streams.");
                     }
-                Archive.ProvisioningPairs = provisioning.Count / 2;
             }
+        }
+
+        static byte[] ReadHex(string value, int length)
+        {
+            if (value.Length < 2 * length) throw new InvalidDataException("Invalid stream length.");
+            var data = new byte[length];
+            int pos = 0;
+            foreach (char c in value)
+            {
+                if (Char.IsWhiteSpace(c)) continue;
+                if (pos >= length * 2 || !Uri.IsHexDigit(c)) throw new InvalidDataException("Invalid hex stream.");
+                int digit = Uri.FromHex(c);
+                if ((pos & 1) == 0) data[pos / 2] = (byte)(digit << 4);
+                else data[pos / 2] |= (byte)digit;
+                pos++;
+            }
+            if (pos != 2 * length) throw new InvalidDataException("Invalid stream length.");
+            return data;
         }
 
         static void ReadXml(string path, ArchiveReader streams)
@@ -237,9 +276,7 @@ namespace OpenDFT
                         } else if (reader.Name == "Stream" && stack.Count > 0) {
                             string name = reader.GetAttribute("Name"), value = reader.GetAttribute("Value"), len = reader.GetAttribute("Length"); int length;
                             if (String.IsNullOrEmpty(name) || name.Contains("/") || value == null || !Int32.TryParse(len, out length) || length < 0 || length > MaxBytes || !siblings.Peek().Add("T:" + name)) throw new InvalidDataException("Invalid stream.");
-                            var hex = new StringBuilder(); foreach (char c in value) if (!Char.IsWhiteSpace(c)) hex.Append(c);
-                            if (hex.Length != length * 2) throw new InvalidDataException("Invalid stream length.");
-                            byte[] data = new byte[length]; try { for (int i=0;i<length;i++) data[i] = Convert.ToByte(hex.ToString(i*2, 2),16); } catch (Exception e) { throw new InvalidDataException("Invalid hex stream.", e); }
+                            byte[] data = ReadHex(value, length);
                             streams.Add(stack.Count == 1 ? name : String.Join("/", stack.Skip(1)) + "/" + name, data);
                             if (!reader.IsEmptyElement) throw new InvalidDataException("Invalid stream element.");
                         } else throw new InvalidDataException("Unsupported XML element.");
@@ -254,7 +291,7 @@ namespace OpenDFT
         {
             if (depth > 12) throw new InvalidDataException("Backup nesting too deep."); IEnumSTATSTG e = null;
             try { storage.EnumElements(0, IntPtr.Zero, 0, out e); var stats = new System.Runtime.InteropServices.ComTypes.STATSTG[1];
-                while (e.Next(1, stats, IntPtr.Zero) == 0) { streams.CountEntry(); var st = stats[0]; string p = path.Length == 0 ? st.pwcsName : path + "/" + st.pwcsName;
+                while (NextEntry(e, stats)) { streams.CountEntry(); var st = stats[0]; string p = path.Length == 0 ? st.pwcsName : path + "/" + st.pwcsName;
                     if (st.type == 1) { IStorage child = null; try { storage.OpenStorage(st.pwcsName, null, ModeRead, IntPtr.Zero, 0, out child); Walk(child, p, depth + 1, streams); } finally { Release(child); } }
                     else if (st.type == 2) { if (st.cbSize < 0 || st.cbSize > MaxBytes) throw new InvalidDataException("Stream too large."); IStream stream = null; try { storage.OpenStream(st.pwcsName, IntPtr.Zero, ModeRead, 0, out stream); byte[] b = new byte[(int)st.cbSize]; IntPtr read = Marshal.AllocCoTaskMem(4); try { stream.Read(b, b.Length, read); if (Marshal.ReadInt32(read) != b.Length) throw new InvalidDataException("Truncated stream."); } finally { Marshal.FreeCoTaskMem(read); } streams.Add(p, b); } finally { Release(stream); } }
                     else throw new InvalidDataException("Unsupported compound entry.");
@@ -263,33 +300,85 @@ namespace OpenDFT
         }
         public static void Save(string path, IEnumerable<NvRecord> records)
         {
-            string ext = Path.GetExtension(path).ToLowerInvariant(); if (ext != ".qcn" && ext != ".xqcn") throw new InvalidDataException("Expected a .qcn or .xqcn file.");
-            var arrays = new MemoryStream[] { new MemoryStream(), new MemoryStream(), new MemoryStream() }; var seen = new HashSet<string>(); int count = 0;
-            foreach (var r in records) { if (r == null || r.Subscription < -1 || r.Subscription > 1 || r.Data == null || r.Data.Length != 128 || !seen.Add(r.Subscription + ":" + r.Item) || ++count > MaxBytes / 136) throw new InvalidDataException("Invalid or duplicate NV record.");
-                byte[] b = new byte[136]; b[0]=136; b[2]=1; b[4]=(byte)r.Item; b[5]=(byte)(r.Item >> 8); Buffer.BlockCopy(r.Data,0,b,8,128); arrays[r.Subscription+1].Write(b,0,b.Length); }
-            if (count == 0) throw new InvalidDataException("No NV records to save.");
-            SaveVerified(path, temp =>
-            {
-                if (ext == ".xqcn") WriteXml(temp, arrays, Path.GetFileName(path)); else WriteCompound(temp, arrays);
-                var verified = Load(temp);
-                if (verified.Count != count) throw new IOException("NV backup count mismatch.");
-                int index = 0;
-                for (int s = 0; s < arrays.Length; s++)
-                {
-                    byte[] bytes = arrays[s].ToArray();
-                    for (int p = 0; p < bytes.Length; p += 136)
-                    {
-                        var r = verified[index++];
-                        if (r.Subscription != s - 1 || r.Item != BitConverter.ToUInt16(bytes, p + 4))
-                            throw new IOException("NV backup key mismatch.");
-                        for (int j = 0; j < 128; j++)
-                            if (r.Data[j] != bytes[p + 8 + j]) throw new IOException("NV backup payload mismatch.");
-                    }
-                }
-            });
+            SaveArchive(path, new Archive { Records = records.ToList() }, () => false);
         }
 
-        static void SaveVerified(string path, Action<string> writeAndCheck)
+        internal static void SaveArchive(string path, Archive archive, Func<bool> cancelled)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".qcn" && ext != ".xqcn") throw new InvalidDataException("Expected a .qcn or .xqcn file.");
+            if (archive.HasDeviceMetadata) throw new InvalidDataException("Device metadata cannot be recreated.");
+            var arrays = new[] { new MemoryStream(), new MemoryStream(), new MemoryStream() };
+            var seen = new HashSet<int>();
+            foreach (var record in archive.Records)
+            {
+                if (record == null || record.Subscription < -1 || record.Subscription > 1 ||
+                    record.Data == null || record.Data.Length != 128 ||
+                    !seen.Add((record.Subscription + 1) * 65536 + record.Item))
+                    throw new InvalidDataException("Invalid or duplicate NV record.");
+                var array = arrays[record.Subscription + 1];
+                var header = new byte[] { 136, 0, 1, 0, (byte)record.Item, (byte)(record.Item >> 8), 0, 0 };
+                array.Write(header, 0, header.Length);
+                array.Write(record.Data, 0, record.Data.Length);
+            }
+            if (seen.Count == 0) throw new InvalidDataException("No NV records to save.");
+
+            var root = new StorageNode();
+            if (archive.Version != null) root.Streams.Add("File_Version", archive.Version);
+            var profile = root.Child(archive.Profile).Child("default");
+            var numbered = profile.Child("NV_NUMBERED_ITEMS");
+            for (int i = 0; i < Names.Length; i++) numbered.Streams.Add(Names[i], arrays[i].ToArray());
+            profile.AddPairs("EFS_Backup", archive.Efs);
+            profile.AddPairs("Provisioning_Item_Files", archive.Provisioning);
+            SaveVerified(path, temp =>
+            {
+                if (cancelled()) throw new OperationCanceledException();
+                if (ext == ".xqcn")
+                {
+                    var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
+                    using (var writer = XmlWriter.Create(temp, settings))
+                        root.WriteXml(writer, Path.GetFileName(path), cancelled);
+                }
+                else
+                {
+                    IStorage storage = null;
+                    try
+                    {
+                        StgCreateDocfile(temp, 0x1000 | ModeWrite, 0, out storage);
+                        root.WriteCompound(storage, cancelled);
+                    }
+                    finally { Release(storage); }
+                }
+
+                var verified = Inspect(temp);
+                if (verified.Profile != archive.Profile ||
+                    (archive.Version == null ? verified.Version != null : verified.Version == null || !archive.Version.SequenceEqual(verified.Version)) ||
+                    verified.Records.Count != archive.Records.Count)
+                    throw new IOException("QCN profile or record count mismatch.");
+                int index = 0;
+                foreach (var record in archive.Records.OrderBy(r => r.Subscription))
+                {
+                    var actual = verified.Records[index++];
+                    if (record.Subscription != actual.Subscription || record.Item != actual.Item || !record.Data.SequenceEqual(actual.Data))
+                        throw new IOException("NV backup verification failed.");
+                }
+                VerifySection(archive.Efs, verified.Efs);
+                VerifySection(archive.Provisioning, verified.Provisioning);
+            }, cancelled);
+        }
+
+        private static void VerifySection(Dictionary<string, byte[]> expected, Dictionary<string, byte[]> actual)
+        {
+            if (expected.Count != actual.Count) throw new IOException("QCN stream count mismatch.");
+            foreach (var entry in expected)
+            {
+                byte[] data;
+                if (!actual.TryGetValue(entry.Key, out data) || !entry.Value.SequenceEqual(data))
+                    throw new IOException("QCN file pair verification failed.");
+            }
+        }
+
+        static void SaveVerified(string path, Action<string> writeAndCheck, Func<bool> cancelled = null)
         {
             string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), Guid.NewGuid().ToString("N") + Path.GetExtension(path));
             using (new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
@@ -297,24 +386,82 @@ namespace OpenDFT
             {
                 writeAndCheck(temp);
                 using (var file = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None)) file.Flush(true);
+                if (cancelled != null && cancelled()) throw new OperationCanceledException();
                 File.Move(temp, path);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
-        static void WriteXml(string path, MemoryStream[] arrays, string documentName)
+        // Both container formats use the same storage tree. Only fixed names and checked IDs become entries.
+        sealed class StorageNode
         {
-            var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
-            using (var w = XmlWriter.Create(path, settings)) { w.WriteStartDocument(); w.WriteStartElement("Storage"); w.WriteAttributeString("Name", documentName);
-                foreach (string n in new string[] { "00000000", "default", "NV_NUMBERED_ITEMS" }) { w.WriteStartElement("Storage"); w.WriteAttributeString("Name", n); }
-                for (int i=0;i<3;i++) { byte[] b=arrays[i].ToArray(); var hex=new StringBuilder(b.Length*2); foreach (byte x in b) hex.Append(x.ToString("X2")); w.WriteStartElement("Stream"); w.WriteAttributeString("Name",Names[i]); w.WriteAttributeString("Length",b.Length.ToString()); w.WriteAttributeString("Value",hex.ToString()); w.WriteEndElement(); }
-                for (int i=0;i<4;i++) w.WriteEndElement(); w.WriteEndDocument(); }
-        }
-        static void WriteCompound(string path, MemoryStream[] arrays)
-        {
-            IStorage root=null, a=null, b=null, c=null; try { StgCreateDocfile(path, 0x1000 | ModeWrite, 0, out root); root.CreateStorage("00000000", ModeWrite, 0, 0, out a); a.CreateStorage("default", ModeWrite, 0, 0, out b); b.CreateStorage("NV_NUMBERED_ITEMS", ModeWrite, 0, 0, out c);
-                for (int i=0;i<3;i++) { IStream s=null; try { c.CreateStream(Names[i], ModeWrite, 0, 0, out s); byte[] bytes=arrays[i].ToArray(); s.Write(bytes, bytes.Length, IntPtr.Zero); s.Commit(0); } finally { Release(s); } } c.Commit(0); b.Commit(0); a.Commit(0); root.Commit(0);
-            } finally { Release(c); Release(b); Release(a); Release(root); }
+            internal readonly Dictionary<string, byte[]> Streams = new Dictionary<string, byte[]>();
+            readonly Dictionary<string, StorageNode> children = new Dictionary<string, StorageNode>();
+
+            internal StorageNode Child(string name)
+            {
+                StorageNode child;
+                if (!children.TryGetValue(name, out child)) children.Add(name, child = new StorageNode());
+                return child;
+            }
+
+            internal void AddPairs(string section, Dictionary<string, byte[]> entries)
+            {
+                foreach (var entry in entries)
+                {
+                    var fields = entry.Key.Split('/');
+                    if (fields.Length != 2 || (fields[0] != "EFS_Dir" && fields[0] != "EFS_Data") ||
+                        fields[1].Length != 8 || !fields[1].All(Uri.IsHexDigit))
+                        throw new InvalidDataException("Invalid QCN file pair key.");
+                    Child(section).Child(fields[0]).Streams.Add(fields[1], entry.Value);
+                }
+            }
+
+            internal void WriteXml(XmlWriter writer, string name, Func<bool> cancelled)
+            {
+                writer.WriteStartElement("Storage");
+                writer.WriteAttributeString("Name", name);
+                foreach (var stream in Streams)
+                {
+                    if (cancelled()) throw new OperationCanceledException();
+                    writer.WriteStartElement("Stream");
+                    writer.WriteAttributeString("Name", stream.Key);
+                    writer.WriteAttributeString("Length", stream.Value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    writer.WriteStartAttribute("Value");
+                    writer.WriteBinHex(stream.Value, 0, stream.Value.Length);
+                    writer.WriteEndAttribute();
+                    writer.WriteEndElement();
+                }
+                foreach (var child in children) child.Value.WriteXml(writer, child.Key, cancelled);
+                writer.WriteEndElement();
+            }
+
+            internal void WriteCompound(IStorage storage, Func<bool> cancelled)
+            {
+                foreach (var entry in Streams)
+                {
+                    if (cancelled()) throw new OperationCanceledException();
+                    IStream stream = null;
+                    try
+                    {
+                        storage.CreateStream(entry.Key, ModeWrite, 0, 0, out stream);
+                        if (entry.Value.Length != 0) stream.Write(entry.Value, entry.Value.Length, IntPtr.Zero);
+                        stream.Commit(0);
+                    }
+                    finally { Release(stream); }
+                }
+                foreach (var child in children)
+                {
+                    IStorage sub = null;
+                    try
+                    {
+                        storage.CreateStorage(child.Key, ModeWrite, 0, 0, out sub);
+                        child.Value.WriteCompound(sub, cancelled);
+                    }
+                    finally { Release(sub); }
+                }
+                storage.Commit(0);
+            }
         }
     }
 }
